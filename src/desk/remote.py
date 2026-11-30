@@ -15,10 +15,20 @@ with changes the chief's desk has not received is never cleared.
 What the copies are is recorded in ``.pool_copies.json`` in that folder:
 whether this desk still holds each paper on the chief's desk, whether there
 are changes not sent yet, and when it last sent.
+
+While it runs, the desk tells the chief's desk it is there every 15 seconds
+(:meth:`Joined.beat`), so the chief's page can show an editor whose desk was
+closed as disconnected. The answer says which papers are still this desk's
+there, so a paper the chief freed while the desk was closed or out of reach
+is marked so here (the copy and any unsent changes are kept). Work goes on
+offline: changes are saved here, and sent as soon as the chief's desk answers
+again. Closing the desk loses nothing: started again, it finds its copies in
+this folder and picks up where it was.
 """
 
 from __future__ import annotations
 
+import logging
 import json
 import re
 import shutil
@@ -35,6 +45,8 @@ from src.desk import bundle, files
 from src.desk import me as me_module
 from src.desk.pool import CONFERENCE_FILES, OUT_DIR, POOL_PORT
 
+log = logging.getLogger(__name__)
+
 URL_SETTING = "pool_url"
 CODE_SETTING = "pool_join_code"
 COPIES_FILE = ".pool_copies.json"
@@ -50,6 +62,11 @@ ROLE_FOR = 600.0
 ROLE_RECHECK = 30.0
 #: Indico out of reach: a "yes" this recent still counts.
 ROLE_KEPT = 3600.0
+#: How often a running desk tells the chief's desk it is there.
+HEARTBEAT = 15.0
+FREED_AWAY = ("The chief editor's desk no longer has this paper as yours: the chief "
+              "editor freed it, perhaps while your desk was closed or out of reach. "
+              "Your copy, and any changes not sent, are kept on this computer.")
 
 
 def _now() -> str:
@@ -122,6 +139,7 @@ class RemotePool:
             try:
                 message = json.loads(exc.read().decode("utf-8")).get("error", "")
             except Exception:  # noqa: BLE001
+                log.debug("ignored", exc_info=True)
                 message = ""
             message = message or f"the chief editor's desk answered {exc.code}"
             if exc.code == 409:
@@ -182,12 +200,18 @@ class Joined:
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self.last_error = ""
+        # The chief's desk: reached at the last heartbeat (True), not (False),
+        # or not tried yet (None); since when it has not answered.
+        self.connected: bool | None = None
+        self.down_since = ""
+        self.last_contact = ""
         # Indico's last answer about this account: (when, account id, manages
         # the editing (True / False / None), why it could not tell).
         self._role: tuple[float, object, bool | None, str] = (0.0, None, None, "")
         self._yes: tuple[float, object] = (0.0, None)    # when Indico last said yes
         if background:
             threading.Thread(target=self._sender, daemon=True).start()
+            threading.Thread(target=self._heartbeat, daemon=True).start()
 
     def me(self) -> me_module.Me:
         """This editor, named as their Indico account names them once connected."""
@@ -245,13 +269,89 @@ class Joined:
 
     # -- talking to the chief ----------------------------------------------
     def view(self) -> dict:
+        hello = self.beat()
+        return {"url": self.pool.url, "connected": bool(self.connected),
+                "error": self.last_error,
+                **{k: v for k, v in hello.items() if k != "held"}}
+
+    def beat(self) -> dict:
+        """Tell the chief's desk this desk is here; learn which papers are still ours.
+
+        Returns the chief's answer ({} when it could not be reached).
+        """
+        asked = time.time()
         try:
             hello = self.pool.hello(self.me())
-            self.last_error = ""
         except PoolError as exc:
-            hello, self.last_error = {}, str(exc)
-        return {"url": self.pool.url, "connected": not self.last_error,
-                "error": self.last_error, **hello}
+            with self.lock:
+                if self.connected is not False:
+                    self.down_since = _now()
+                self.connected, self.last_error = False, str(exc)
+            return {}
+        with self.lock:
+            back = self.connected is False
+            self.connected, self.last_error = True, ""
+            self.down_since, self.last_contact = "", _now()
+        if isinstance(hello.get("held"), list):
+            self.reconcile(hello["held"], asked)
+        if back:
+            self.send_waiting_now()
+        return hello
+
+    def reconcile(self, held: list[dict], asked: float) -> list[str]:
+        """Mark the copies the chief's desk no longer has as ours; returns their papers.
+
+        *asked* is when the chief's desk was asked: a paper taken since then is
+        left alone (the answer was given before it was taken).
+        """
+        ours = {h.get("paper") for h in held if isinstance(h, dict)}
+        lost = []
+        with self.lock:
+            copies = self._copies()
+            for paper, entry in copies.items():
+                if (entry.get("held") and paper not in ours
+                        and float(entry.get("taken_ts") or 0) < asked):
+                    entry.update(held=False, give_back=False, freed_away=True,
+                                 error=FREED_AWAY)
+                    lost.append(paper)
+            if lost:
+                files.write_text(self.root / COPIES_FILE, json.dumps(copies, indent=2))
+        return lost
+
+    def send_waiting_now(self) -> None:
+        """The chief's desk answers again: send every copy with changes waiting, now."""
+        with self.lock:
+            copies = self._copies()
+            waiting = False
+            for entry in copies.values():
+                if entry.get("held") and entry.get("dirty"):
+                    entry["retry_at"] = 0
+                    entry["changed"] = 0
+                    waiting = True
+            if waiting:
+                files.write_text(self.root / COPIES_FILE, json.dumps(copies, indent=2))
+        if waiting:
+            self.wake.set()
+
+    def status(self) -> dict:
+        """For the page: whether the chief's desk is reachable, and what waits to be sent."""
+        copies = self._copies()
+        # "reason", not "error": the page's request helper takes an answer with
+        # an "error" for a failed request, and this one is the answer it needs.
+        return {"url": self.pool.url, "connected": self.connected,
+                "reason": self.last_error, "down_since": self.down_since,
+                "last_contact": self.last_contact,
+                "unsent": sorted(p for p, e in copies.items() if e.get("dirty")),
+                "freed": sorted(p for p, e in copies.items()
+                                if e.get("freed_away") and not e.get("held"))}
+
+    def _heartbeat(self) -> None:
+        while True:
+            try:
+                self.beat()
+            except Exception:  # noqa: BLE001 — never let the heartbeat stop
+                log.exception("the heartbeat to the chief's desk failed; trying again")
+            time.sleep(HEARTBEAT)
 
     def editing_role(self, fresh_for: float = ROLE_FOR) -> tuple[bool | None, str]:
         """Whether this editor manages the conference's editing in Indico.
@@ -343,8 +443,9 @@ class Joined:
                 folder = self._unpack(self.pool.download(paper, me), taken["path"],
                                       keep_old=bool(entry.get("dirty")))
             self._record(paper, held=True, dirty=False, folder=str(folder),
-                         taken_at=_now(), error="", give_back=False,
-                         mode=taken.get("mode", mode))
+                         taken_at=_now(), taken_ts=time.time(), error="",
+                         give_back=False, freed_away=False, mode=taken.get("mode", mode))
+        assert folder is not None       # unsent: the copy here; otherwise just unpacked
         return folder
 
     def _unpack(self, data: bytes, path: str, *, keep_old: bool = True) -> Path:
@@ -408,6 +509,10 @@ class Joined:
             except PoolError as exc:
                 self._record(paper, dirty=True, error=str(exc),
                              retry_at=time.time() + RETRY_DELAY)
+                # Out of reach: say so now, not at the next heartbeat.
+                if self.connected is not False:
+                    self.down_since = _now()
+                self.connected, self.last_error = False, str(exc)
                 raise
             self._record(paper, dirty=False, sent_at=result.get("received_at", _now()),
                          error="", held=not release, give_back=False,
@@ -487,6 +592,4 @@ class Joined:
                 except PoolError:
                     pass          # recorded on the copy; the page shows it
                 except Exception:  # noqa: BLE001 — never let the sender thread die
-                    import traceback
-
-                    traceback.print_exc()
+                    log.exception("sending to the chief's desk failed; trying again")

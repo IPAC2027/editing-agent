@@ -9,9 +9,12 @@ paragraph by paragraph (justification, indent, widow control) is not repeated.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from src.models import Finding, Severity
+
+log = logging.getLogger(__name__)
 
 # Message prefix -> check id.  Lines the agent covers itself map to None.
 _MAP = (
@@ -45,15 +48,18 @@ def audit_findings(doc_path: Path) -> list[Finding]:
         try:
             check(doc)
         except Exception:  # noqa: BLE001 — one failing audit never hides the others
+            log.debug("ignored", exc_info=True)
             continue
     for check in (audit.check_zip,):
         try:
             check(str(doc_path))
         except Exception:  # noqa: BLE001
+            log.debug("ignored", exc_info=True)
             continue
     try:
         audit.check_doi_links(doc, str(doc_path))
     except Exception:  # noqa: BLE001
+        log.debug("ignored", exc_info=True)
         pass
     findings = []
     for level, message in list(audit.results):

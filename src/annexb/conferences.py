@@ -10,10 +10,13 @@
 
 from __future__ import annotations
 
+import logging
 import html
 import re
 import threading
 from dataclasses import dataclass, field
+
+log = logging.getLogger(__name__)
 
 #: Series as JACoW writes them.
 SERIES = {s.lower(): s for s in (
@@ -116,6 +119,7 @@ def venue(label: Label) -> dict:
     try:
         meta = _jacow_list().lookup(label.series, label.year) or {}
     except Exception:  # noqa: BLE001 — no list, no venue
+        log.debug("ignored", exc_info=True)
         return {}
     out = {k: str(meta[k]) for k in ("city", "state", "country", "month") if meta.get(k)}
     if out.get("city") == "New York City":

@@ -147,7 +147,8 @@ class _Out:
         value = self.label(value)
         if not self.latex:
             return value
-        return f"\\emph{{{tex_escape(value).replace('. ', '.\\ ')}}}"
+        spaced = tex_escape(value).replace(". ", ".\\ ")    # (not in the f-string: Python 3.11)
+        return f"\\emph{{{spaced}}}"
 
     def vol(self, value: str) -> str:
         return f"vol.~{value}" if self.latex else f"vol. {value}"
@@ -186,7 +187,7 @@ def _conference(r: Ref, o: _Out) -> str:
 def _presented(status: str) -> Callable[[Ref, _Out], str]:
     def render(r: Ref, o: _Out) -> str:
         where = (f"presented at {o.label(r.conference)}" if r.conference else
-                 f"presented at {o.text(re.sub(r'^Proc\.\s*', '', r.proceedings))}"
+                 "presented at " + o.text(re.sub(r"^Proc\.\s*", "", r.proceedings))
                  if r.proceedings else "")
         paper = f"paper {r.paper_id}" if r.paper_id else ""
         return join(o.authors(r), o.quoted(r.title), where, o.place(r), o.date(r), paper,

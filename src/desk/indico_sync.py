@@ -23,6 +23,7 @@ as a problem, never taken from them.
 
 from __future__ import annotations
 
+import logging
 import json
 import threading
 import time
@@ -30,6 +31,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.desk import files
+
+log = logging.getLogger(__name__)
 
 SETTINGS_FILE = "indico_sync.json"
 READ_EVERY = 120.0          # seconds between reads of Indico's assignments
@@ -174,6 +177,7 @@ class IndicoSync:
                 if same_person(person.full_name, name):
                     return person.id, person.full_name
         except Exception:  # noqa: BLE001 — no list: the problem is reported below
+            log.debug("ignored", exc_info=True)
             pass
         return None, name
 
@@ -199,6 +203,7 @@ class IndicoSync:
         try:
             found = from_team(self.editors())
         except Exception:  # noqa: BLE001 — the paper list may still have it
+            log.debug("ignored", exc_info=True)
             found = ""
         if not found:
             try:
@@ -213,6 +218,7 @@ class IndicoSync:
             try:
                 found = from_team(self.editors(fresh_for=EDITORS_RECHECK))
             except Exception:  # noqa: BLE001
+                log.debug("ignored", exc_info=True)
                 found = ""
         return found
 
@@ -231,6 +237,7 @@ class IndicoSync:
                                       assignments_only=True)
                 self._assignments_at = time.time()
             except Exception:  # noqa: BLE001 — the last answer stands
+                log.debug("ignored", exc_info=True)
                 pass
 
     # -- what the desk wants Indico to show -------------------------------------
@@ -375,9 +382,7 @@ class IndicoSync:
             try:
                 self.apply()
             except Exception:  # noqa: BLE001 — never let the thread die
-                import traceback
-
-                traceback.print_exc()
+                log.exception("keeping Indico in step failed; trying again")
             self.read()
 
     def view(self) -> dict:

@@ -157,6 +157,8 @@ _PRIORITY: dict[str, int] = {
     "CITE-BRACKET-01": 50,
     "CITE-SPACE-01": 60,
     "AUTH-02": 70,
+    "SPELL-01": 75,     # a misspelt word beats re-casing the heading it sits in
+    "BODY-TAB-01": 85,  # moving a caption spans the whole table: yields, and is reported
     "FMT-REF-01": 90,   # whole-reference rewrite: always yields to anything narrower
 }
 _DEFAULT_PRIORITY = 80

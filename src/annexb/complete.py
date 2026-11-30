@@ -17,12 +17,15 @@ source, on the editor's card.
 
 from __future__ import annotations
 
+import logging
 import re
 
 from src.annexb import conferences, journals
 from src.annexb.model import MONTHS, Name, Outcome, Problem, Ref
 from src.annexb.names import from_record, parse_authors, same_people
 from src.annexb.parse import Parsed
+
+log = logging.getLogger(__name__)
 
 _DOI_KIND = {"conference": "conference_published", "conference_unpublished":
              "conference_unpublished", "conference_current": "conference_current",
@@ -100,6 +103,7 @@ def _check_doi(r: Ref, out: Outcome) -> None:
     try:
         report = registry.check(text, _DOI_KIND.get(r.category, ""))
     except Exception:  # noqa: BLE001 — no verdict, nothing changes
+        log.debug("ignored", exc_info=True)
         return
     if report.status in ("found", "corrected") and report.doi:
         before = r.doi
@@ -126,8 +130,8 @@ def _jacow_doi_parts(doi: str) -> tuple[str, str, str] | None:
 
 
 def _conference(r: Ref, out: Outcome) -> None:
-    label = conferences.label_in(r.conference)[0] if r.conference and \
-        conferences.label_in(r.conference) else None
+    found = conferences.label_in(r.conference) if r.conference else None
+    label = found[0] if found else None
     parts = _jacow_doi_parts(r.doi)
     if parts and not label:
         series = conferences.SERIES.get(parts[0].lower())
@@ -148,6 +152,7 @@ def _conference(r: Ref, out: Outcome) -> None:
         try:
             paper = conferences.find_paper(r.title, label, r.paper_id, r.doi)
         except Exception:  # noqa: BLE001
+            log.debug("ignored", exc_info=True)
             paper = None
     if paper:
         src = "refs.jacow.org"

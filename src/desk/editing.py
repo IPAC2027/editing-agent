@@ -19,6 +19,7 @@ the button or in a terminal, is used rather than started a second time.
 
 from __future__ import annotations
 
+import logging
 import atexit
 import json
 import os
@@ -31,6 +32,8 @@ from pathlib import Path
 
 from src.desk import files
 from src.desk import me as me_module
+
+log = logging.getLogger(__name__)
 
 OPEN_FILE = "desk_open.json"
 LOG_FILE = "editing_desk.log"
@@ -74,6 +77,7 @@ def open_desk(home: Path) -> str | None:
         with urllib.request.urlopen(url + "api/setup", timeout=2) as response:
             setup = json.loads(response.read())
     except Exception:  # noqa: BLE001 — closed, or something else on that port
+        log.debug("ignored", exc_info=True)
         return None
     return url if isinstance(setup, dict) and setup.get("pool") else None
 

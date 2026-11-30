@@ -64,10 +64,14 @@ def word_paragraphs(doc_path: Path) -> tuple[list[str], str | None]:
     """Body paragraphs before REFERENCES, and the abstract if one is labelled."""
     import docx  # python-docx
 
-    texts = [p.text.strip() for p in docx.Document(str(doc_path)).paragraphs]
+    from src.parser.docx_text import OBJECT, body_paragraphs, paragraph_text
+    from src.parser.word_parser import is_references_heading
+
+    texts = [paragraph_text(p).replace(OBJECT, "").strip()
+             for p in body_paragraphs(docx.Document(str(doc_path)))]
     body: list[str] = []
     for text in texts:
-        if re.fullmatch(r"REFERENCES?", text.strip(), re.IGNORECASE):
+        if is_references_heading(text):
             break
         body.append(text)
 

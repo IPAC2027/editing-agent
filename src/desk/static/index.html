@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JACoW review desk</title>
+<!-- Inline so the page makes no network request whatsoever: an editor may be
+     working offline, and a 404 in the console is one more thing to explain. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23255a7a'/%3E%3Cpath d='M8 10h16M8 16h16M8 22h10' stroke='white' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/desk.css">
+</head>
+<body>
+
+<div class="top"><div class="top-in">
+  <div class="brand">JACoW review desk<small id="rootName">&nbsp;</small><small id="llmBadge" hidden></small></div>
+  <a class="toplink" href="/references">Check a reference list</a>
+  <div class="top-spacer"></div>
+  <label class="who" id="whoName">Your name
+    <input id="editorName" type="text" placeholder="e.g. A. Editor" autocomplete="name"
+           list="indicoEditors">
+    <datalist id="indicoEditors"></datalist>
+  </label>
+  <span class="who" id="whoIndico" hidden></span>
+</div></div>
+
+<main>
+  <div id="connBar" hidden></div>
+  <section id="viewWorklist"></section>
+  <section id="viewPaper" hidden></section>
+</main>
+
+<div class="footbar" id="footbar" hidden><div class="footbar-in">
+  <div class="status" id="footStatus"></div>
+  <button id="btnPrev">← Previous paper</button>
+  <button id="btnNext">Next paper →</button>
+  <button class="primary big" id="btnFinish">Finish this paper</button>
+  <button id="btnQaFail" hidden>QA failed…</button>
+  <button class="primary big" id="btnQaPass" hidden>QA passed</button>
+</div></div>
+
+<dialog id="dlgFinish"><form method="dialog"><div class="dlg-in">
+  <h2>Finish this paper?</h2>
+  <div id="finishSummary"></div>
+  <fieldset><legend>How does it leave your desk?</legend>
+    <label class="opt"><input type="radio" name="closeStatus" value="done" checked>
+      <span>Finished — ready for the proceedings
+      <small>Nothing further is needed from the author.</small></span></label>
+    <label class="opt"><input type="radio" name="closeStatus" value="needs_author">
+      <span>Send back to the author
+      <small>The letter lists what they need to fix.</small></span></label>
+  </fieldset>
+  <p class="tiny muted">This writes your reviewed files and the letter. Nothing the
+  author sent is changed, and you can reopen the paper afterwards.</p>
+</div><div class="dlg-acts">
+  <button value="cancel">Not yet</button>
+  <button class="primary" value="ok" id="btnFinishGo">Finish paper</button>
+</div></form></dialog>
+
+<dialog id="dlgGiveUp"><form method="dialog"><div class="dlg-in">
+  <h2 id="giveUpTitle">Give up this paper?</h2>
+  <p>Your work so far goes to the chief editor's desk first. Then the paper is
+  free for another editor to take, and the chief editor is told.</p>
+  <label class="tiny muted" for="giveUpReason">Why? (optional; the chief editor
+  sees it)</label>
+  <textarea id="giveUpReason" rows="3" maxlength="500"
+    placeholder="e.g. a conflict of interest, or no time this week"></textarea>
+  <p class="tiny muted">You can still read your copy until you next start the desk.</p>
+</div><div class="dlg-acts">
+  <button value="cancel">Keep working</button>
+  <button class="primary" value="ok">Give it up</button>
+</div></form></dialog>
+
+<dialog id="dlgQaFail"><form method="dialog"><div class="dlg-in">
+  <h2 id="qaFailTitle">Fail the QA of this paper?</h2>
+  <p>It goes back to the editors: any editor can take it to re-edit, and sees
+  what you write here. After the re-edit it comes back for QA.</p>
+  <label class="tiny muted" for="qaFailNote">What needs fixing? (required)</label>
+  <textarea id="qaFailNote" rows="4" maxlength="2000" required
+    placeholder="e.g. reference 7 still has no DOI; the Fig. 3 caption is not in sentence case"></textarea>
+</div><div class="dlg-acts">
+  <button value="cancel" formnovalidate>Not yet</button>
+  <button class="primary" value="ok">Fail the QA</button>
+</div></form></dialog>
+
+<dialog id="dlgDone"><div class="dlg-in">
+  <h2 id="doneTitle">Paper finished</h2>
+  <div id="doneBody"></div>
+</div><div class="dlg-acts">
+  <button id="btnBackToList">Back to the list</button>
+  <button class="primary" id="btnGoNext">Open the next paper</button>
+</div></dialog>
+
+<!-- The page's script, in order: core.js first (state and helpers), boot.js last. -->
+<script src="/static/js/core.js"></script>
+<script src="/static/js/worklist.js"></script>
+<script src="/static/js/team.js"></script>
+<script src="/static/js/managing.js"></script>
+<script src="/static/js/paper.js"></script>
+<script src="/static/js/cards.js"></script>
+<script src="/static/js/tab_names.js"></script>
+<script src="/static/js/tab_references.js"></script>
+<script src="/static/js/tab_paper.js"></script>
+<script src="/static/js/file_tree.js"></script>
+<script src="/static/js/latex.js"></script>
+<script src="/static/js/tab_panel.js"></script>
+<script src="/static/js/finish.js"></script>
+<script src="/static/js/boot.js"></script>
+</body>
+</html>

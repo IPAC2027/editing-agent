@@ -16,6 +16,7 @@ Build strategy
 
 from __future__ import annotations
 
+import logging
 import re
 import shutil
 import subprocess
@@ -23,6 +24,8 @@ import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -42,6 +45,7 @@ def compile_tex(
     use_biblatex: bool = False,
     pdf_name: str | None = None,
     replace_files: dict[str, str] | None = None,
+    project_dir: Path | None = None,
 ) -> BuildResult:
     """Compile *edited_tex* and place the PDF in *out_dir*.
 
@@ -62,6 +66,9 @@ def compile_tex(
     replace_files:
         Files written into the build over the author's (name -> text), e.g. the
         reviewed ``.bib`` under the name the source asks for.
+    project_dir:
+        A ready project to build from instead of the submission's folders: the
+        desk's editing version (``Editing_Files/``), copied whole.
     """
     # --- 1. Ensure class files are available ---
     from src.assets.cls_manager import ensure_cls_files
@@ -78,20 +85,24 @@ def compile_tex(
 
     # Collect image files from supporting dirs before copying
     image_files: list[Path] = []
-    for src_subdir in ("Source_Files", "Supporting_files_for_papers"):
-        src_path = paper_folder / src_subdir
-        if src_path.is_dir():
-            _copy_dir_contents(src_path, build_dir)
-            for f in src_path.iterdir():
-                if f.is_file() and f.suffix.lower() in {
-                    ".png", ".jpg", ".jpeg", ".pdf", ".eps", ".svg"
-                }:
-                    image_files.append(f)
+    image_exts = {".png", ".jpg", ".jpeg", ".pdf", ".eps", ".svg"}
+    if project_dir is not None and Path(project_dir).is_dir():
+        shutil.copytree(project_dir, build_dir, dirs_exist_ok=True, symlinks=True)
+        image_files = [f for f in Path(project_dir).iterdir()
+                       if f.is_file() and f.suffix.lower() in image_exts]
+    else:
+        for src_subdir in ("Source_Files", "Supporting_files_for_papers"):
+            src_path = paper_folder / src_subdir
+            if src_path.is_dir():
+                _copy_dir_contents(src_path, build_dir)
+                for f in src_path.iterdir():
+                    if f.is_file() and f.suffix.lower() in image_exts:
+                        image_files.append(f)
 
-    # Copy bib file
-    bib_dir = paper_folder / "BibTeX_file_only_for_LaTeX_papers"
-    if bib_dir.is_dir():
-        _copy_dir_contents(bib_dir, build_dir)
+        # Copy bib file
+        bib_dir = paper_folder / "BibTeX_file_only_for_LaTeX_papers"
+        if bib_dir.is_dir():
+            _copy_dir_contents(bib_dir, build_dir)
 
     for name, text in (replace_files or {}).items():
         if name and "/" not in name and "\\" not in name and not name.startswith("."):
@@ -218,6 +229,7 @@ def _extract_zips(build_dir: Path) -> list[Path]:
                 if p.is_file() and p.suffix.lower() in _IMAGE_EXTS:
                     extracted.append(p)
         except Exception:
+            log.debug("ignored", exc_info=True)
             pass  # corrupt / unsupported zip — skip silently
 
     return extracted
@@ -272,6 +284,7 @@ def _working_biber() -> str | None:
         from src.annexb.bib import _biber
         return _biber()
     except Exception:  # noqa: BLE001
+        log.debug("ignored", exc_info=True)
         return shutil.which("biber")
 
 

@@ -40,6 +40,11 @@ jobs:
           ref: ${{ steps.pin.outputs.tag }}
           path: _formatter
 
+      # Before the tests: a name that does not exist, a variable that may not
+      # be set, syntax a supported Python does not have ([tool.pyright]).
+      - name: Type check
+        run: uv run pyright
+
       - name: Tests
         env:
           JACOW_FORMATTER_DIR: ${{ github.workspace }}/_formatter

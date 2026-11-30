@@ -29,6 +29,7 @@ This module only compares, and abstains where a comparison would be a guess:
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 from pathlib import Path
@@ -41,6 +42,8 @@ from src.parser.latex_parser import (
     _extract_braced,
     parse_author_block,
 )
+
+log = logging.getLogger(__name__)
 
 #: Bumped whenever the paper's side is read differently, so a reading stored in
 #: a report or cache by an older version is read again rather than trusted.
@@ -334,6 +337,7 @@ def latex_title_text(raw: str) -> tuple[str, list[str]]:
     try:
         text = converter.latex_to_text(raw)
     except Exception:  # noqa: BLE001 — pylatexenc on author input
+        log.debug("ignored", exc_info=True)
         text = re.sub(r"\\[A-Za-z]+|[{}]", " ", raw)
     return " ".join(text.replace("\u00a0", " ").split()), unreadable
 

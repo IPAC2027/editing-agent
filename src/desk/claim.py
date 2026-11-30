@@ -21,6 +21,7 @@ win.
 
 from __future__ import annotations
 
+import logging
 import json
 import os
 from datetime import datetime, timezone
@@ -30,6 +31,8 @@ from pydantic import BaseModel
 
 from src.desk import files
 from src.desk.me import Me
+
+log = logging.getLogger(__name__)
 
 CLAIM_FILENAME = "claim.json"
 
@@ -93,7 +96,8 @@ def current(folder: Path) -> Claim | None:
         return Claim()
     try:
         return Claim.model_validate(json.loads(text))
-    except Exception:  # noqa: BLE001
+    except (ValueError, TypeError):
+        log.warning("%s could not be read: the paper counts as held", path, exc_info=True)
         return Claim()
 
 

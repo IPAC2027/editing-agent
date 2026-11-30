@@ -45,11 +45,17 @@ class WordReference:
     # Further paragraphs of the same entry — usually its DOI or URL on a line
     # of its own — as (paragraph index, exact text).
     continuations: list = field(default_factory=list)
-    # The paragraph's text exactly as python-docx reports it, tabs and all.
-    # ``raw_text`` is cleaned (tabs collapsed, non-breaking spaces normalised),
-    # which is right for parsing and wrong for writing revisions: a tracked
-    # change must be expressed against the document's real characters.
+    # The paragraph's text exactly as the document holds it, tabs and all
+    # (src.parser.docx_text).  ``raw_text`` is cleaned (tabs collapsed,
+    # non-breaking spaces normalised), which is right for parsing and wrong for
+    # writing revisions: a tracked change must be expressed against the
+    # document's real characters.
     paragraph_text: str = ""
+    # The number was not typed: Word's list numbering shows it.
+    auto_numbered: bool = False
+    # The citation manager's block holding the entry ("MENDELEY_BIBLIOGRAPHY"),
+    # which rewrites it when the author refreshes their citations.
+    citation_manager: str = ""
 
 
 @dataclass
@@ -80,7 +86,7 @@ class ParsedWord:
 _REF_NUM_RE = re.compile(r'^\[(\d+)\][\t\s]*(.*)$', re.DOTALL)
 
 # Matches in-text citations like [1], [1,2], [1-3], [1, 2, 3]
-_CITE_RE = re.compile(r'\[(\d[\d,;\s\-–]+)\]')
+_CITE_RE = re.compile(r'\[(\d[\d,;\s\-–]*)\]')
 
 # DOI patterns in raw text
 _DOI_RE = re.compile(r'doi\s*:?\s*(10\.\S+)', re.IGNORECASE)
@@ -103,8 +109,54 @@ _REF_STYLES = {
 }
 
 
+#: The heading of the reference list: "REFERENCES", "References", "REFERENCE",
+#: "Bibliography" (a number in front, a colon after).
+_REFS_HEADING_RE = re.compile(r"^\s*(?:[\dIVX]+\.?\s+)?(?:REFERENCES?|BIBLIOGRAPHY)\s*:?\s*$",
+                              re.IGNORECASE)
+
+
+def is_references_heading(text: str) -> bool:
+    return bool(_REFS_HEADING_RE.match(text or ""))
+
+
 def _is_ref_style(style_name: str) -> bool:
     return style_name.lower() in _REF_STYLES
+
+
+def _numbered(para) -> bool:
+    """Does Word number this paragraph itself (a numbered list, or a numbered style)?"""
+    def num_id(ppr) -> str | None:
+        if ppr is None:
+            return None
+        num_pr = ppr.find(qn("w:numPr"))
+        if num_pr is None:
+            return None
+        node = num_pr.find(qn("w:numId"))
+        return node.get(qn("w:val")) if node is not None else None
+
+    own = num_id(para._p.find(qn("w:pPr")))
+    if own is not None:
+        return own != "0"
+    style = para.style
+    seen = 0
+    while style is not None and seen < 10:
+        found = num_id(style.element.find(qn("w:pPr")))
+        if found is not None:
+            return found != "0"
+        style = style.base_style
+        seen += 1
+    return False
+
+
+def _ends_reference_list(style_name: str, text: str) -> bool:
+    """A heading after the references ends them — but some authors type every
+    reference, or every line of one, in a heading style (WEP014): those carry
+    a "[n]", quotes, commas or a year, and a heading does not."""
+    if "heading" not in style_name.lower():
+        return False
+    if _REF_NUM_RE.match(text):
+        return False
+    return len(text.split()) <= 6 and not re.search(r"[,\u201c\u201d\"]|\b(?:19|20)\d\d\b", text)
 
 
 def _is_ref_paragraph(style_name: str, text: str) -> bool:
@@ -131,14 +183,18 @@ def parse_word(doc_path: Path) -> ParsedWord:
     paper_id = doc_path.stem.split(".")[0].upper()
     result = ParsedWord(paper_id=paper_id, doc_path=doc_path)
 
+    from src.parser.docx_text import OBJECT, body_paragraphs, in_content_control, paragraph_text
+
     doc = docx.Document(str(doc_path))
-    paragraphs = doc.paragraphs
+    paragraphs = body_paragraphs(doc)
+    texts = [paragraph_text(p) for p in paragraphs]
+    plain = [t.replace(OBJECT, "") for t in texts]
 
     # --- Pass 1: locate REFERENCES section and extract title ---
     ref_section_idx: int | None = None
     for i, para in enumerate(paragraphs):
         style = para.style.name if para.style else ""
-        txt = para.text.strip()
+        txt = plain[i].strip()
 
         # Capture paper title (first non-empty paragraph that is the title style)
         if not result.title and style.lower() in {
@@ -147,9 +203,7 @@ def parse_word(doc_path: Path) -> ParsedWord:
             result.title = txt
 
         # Detect REFERENCES heading
-        if txt.upper() == "REFERENCES" or (
-            "section" in style.lower() and txt.upper() == "REFERENCES"
-        ):
+        if is_references_heading(txt):
             result.has_references_section = True
             ref_section_idx = i
 
@@ -158,7 +212,7 @@ def parse_word(doc_path: Path) -> ParsedWord:
     for i in range(body_end):
         para = paragraphs[i]
         style = para.style.name if para.style else ""
-        txt = para.text
+        txt = plain[i]
         # Skip headings, titles, captions
         style_l = style.lower()
         if any(k in style_l for k in ("heading", "title", "caption", "abstract")):
@@ -175,19 +229,33 @@ def parse_word(doc_path: Path) -> ParsedWord:
     raw_ref_lines: list[tuple[int, str]] = []  # (para_idx, text)
     para_counts: list[int] = []                # paragraphs merged into each entry
     para_extra: list[list] = []                # continuation paragraphs of each entry
+    auto: set[int] = set()                     # entries Word numbers itself
+    last_number = 0
+    typed_seen = False
     for i in range(ref_section_idx + 1, len(paragraphs)):
         para = paragraphs[i]
-        txt = para.text.strip()
+        txt = plain[i].strip()
         if not txt:
             continue
-        style = para.style.name if para.style else ""
+        style = (para.style.name if para.style else "") or ""
 
         # A new section heading after REFERENCES means we've left the section
-        style_l = style.lower()
-        if "section heading" in style_l or "heading" in style_l:
+        if _ends_reference_list(style, txt):
             break
 
-        if _is_ref_paragraph(style, txt):
+        typed = _REF_NUM_RE.match(txt)
+        link_line = re.match(r"^(?:https?://|doi:|www\.)", txt, re.I)
+        if typed:
+            last_number = int(typed.group(1))
+            typed_seen = True
+        elif not link_line and not typed_seen and _numbered(para):
+            # Numbered by Word, not typed (MOP095): the entry gets the number Word
+            # shows. In a list whose numbers are typed, an untyped paragraph is
+            # the rest of the reference above it.
+            last_number += 1
+            auto.add(i)
+            txt = f"[{last_number}] {txt}"
+        if typed or i in auto or _is_ref_paragraph(style, txt):
             raw_ref_lines.append((i, txt))
             para_counts.append(1)
             para_extra.append([])
@@ -198,7 +266,7 @@ def parse_word(doc_path: Path) -> ParsedWord:
             prev_idx, prev_txt = raw_ref_lines[-1]
             raw_ref_lines[-1] = (prev_idx, prev_txt + " " + txt)
             para_counts[-1] += 1
-            para_extra[-1].append((i, para.text))
+            para_extra[-1].append((i, texts[i]))
             result.ref_paragraphs[-1] = (prev_idx, prev_txt + " " + txt)
 
     # --- Pass 4: parse each reference entry ---
@@ -208,7 +276,9 @@ def parse_word(doc_path: Path) -> ParsedWord:
             ref.paragraph_index = para_idx
             ref.paragraph_count = count
             ref.continuations = extra
-            ref.paragraph_text = paragraphs[para_idx].text
+            ref.paragraph_text = texts[para_idx]
+            ref.auto_numbered = para_idx in auto
+            ref.citation_manager = in_content_control(paragraphs[para_idx])
             result.references.append(ref)
 
     return result

@@ -11,11 +11,14 @@ model or the editor.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Iterable
 
 from src.refcheck.model import (EDITOR, ERROR, INFO, MODEL, WARNING, Context, Fix, Issue,
                                 names, people)
+
+log = logging.getLogger(__name__)
 
 ANNEX_B = "JACoW Annex B"
 RULE_DOI = "JACoW Annex B: DOIs are written doi:10.xxxx/… as the last item"
@@ -187,6 +190,7 @@ def _series() -> frozenset[str]:
         from jacow_formatter import _JACOW_SERIES
         return frozenset(_JACOW_SERIES)
     except Exception:  # noqa: BLE001
+        log.debug("ignored", exc_info=True)
         return frozenset({"ipac", "napac", "pac", "epac", "linac", "fel", "ibic", "icalepcs",
                           "srf", "hiat", "cyclotrons", "cool", "icap", "hb", "ecris", "fls"})
 
@@ -593,6 +597,7 @@ def title_capitals(ctx: Context):
         from src.references import sent_case_report
         casing = sent_case_report(title)
     except Exception:  # noqa: BLE001
+        log.debug("ignored", exc_info=True)
         casing = None
     protected = [w for w in re.findall(r"[\w'\u2019\-]+", title)
                  if re.search(r"\d", w) or re.search(r"[a-z][A-Z]", w)]
@@ -723,6 +728,7 @@ def conference_long_name(ctx: Context):
         city = (_JACOW_CONF_TABLE.get(m.group(1).lower(), {}).get(m.group(2)) or {}
                 ).get("city", "")
     except Exception:  # noqa: BLE001
+        log.debug("ignored", exc_info=True)
         pass
     city = city or (ctx.facts.get("city") or ("", ""))[0]
     at = ctx.text.find(f", {city}", venue_start) if city else -1
@@ -928,6 +934,7 @@ def journal_name(ctx: Context):
         from jacow_formatter.journals import normalize_journal
         short = normalize_journal(name)
     except Exception:  # noqa: BLE001
+        log.debug("ignored", exc_info=True)
         return
     if short and short != name and "." in short and len(short) <= len(name) + 12 \
             and short.lower().replace(".", "") != name.lower().replace(".", ""):
@@ -1292,7 +1299,7 @@ FIXED = {
 def title_holds_names(ctx: Context):
     """A quoted "title" that is really the author list (a garbled rewrite)."""
     title = ctx.parts.get(ctx.parts.title)
-    if title and (re.match(r"\s*[A-Z]\.,?\s", title)
+    if title and ctx.parts.title and (re.match(r"\s*[A-Z]\.,?\s", title)
                   or len(re.findall(r"\b[A-Z][a-z]+(?:-[A-Z][a-z]+)?,\s+[A-Z]\.", title)) >= 2):
         yield _issue(ctx, "REF-TITLE-NAMES", ERROR, "The quoted title seems to hold author "
                      "names.", RULE_TITLE, ctx.parts.title[0], ctx.parts.title[1],

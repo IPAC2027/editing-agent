@@ -27,6 +27,17 @@ def _skipped(path: Path) -> bool:
     return path.name in NEVER_PACKED or path.name.endswith(".part") or path.is_symlink()
 
 
+def _derived(directory: Path) -> bool:
+    """A paper's editing version (``Editing_Files/`` beside ``Source_Files/``).
+
+    Each desk writes its own from the author's files and the review state, so
+    it is never packed: it would only double the size of every download.
+    """
+    from src.desk.workfolder import EDITING_DIR
+
+    return directory.name == EDITING_DIR and (directory.parent / "Source_Files").is_dir()
+
+
 def pack(base: Path, folder: Path) -> bytes:
     """Zip every file under *folder*, named relative to *base* with ``/``."""
     buffer = io.BytesIO()
@@ -34,7 +45,7 @@ def pack(base: Path, folder: Path) -> bytes:
         if folder.is_dir() and not folder.is_symlink():
             # os.walk does not follow links into other folders.
             for here, dirs, names in os.walk(folder):
-                dirs.sort()
+                dirs[:] = sorted(d for d in dirs if not _derived(Path(here) / d))
                 for name in sorted(names):
                     path = Path(here) / name
                     if path.is_file() and not _skipped(path):

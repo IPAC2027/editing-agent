@@ -32,7 +32,10 @@ from src.checks.title_authors import (
 )
 from src.desk import title_check
 from src.desk.indico import ABSTRACTS_FILE, LIVE_FILE, refresh
-from src.desk.paper import Paper, close_paper, compose, letter_text, view
+from src.desk.finish import close_paper
+from src.desk.letter import letter_text
+from src.desk.paper import Paper, compose
+from src.desk.paper_view import view
 from src.desk.state import ReviewState, submission_folders, worklist
 from src.workflow.prescreen import prescreen
 

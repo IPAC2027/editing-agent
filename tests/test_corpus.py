@@ -143,39 +143,40 @@ def test_the_tag_report_ranks_frequent_and_buildable_above_frequent_and_covered(
     assert order.index("TC07") < order.index("TC14")
 
 
-def test_a_correction_that_runs_both_ways_is_not_offered_as_buildable(
+def test_figure_and_equation_callouts_are_covered_in_running_text_only(
         conference: Path):
-    """TC09 (Figure/Fig.) was on the roadmap and was taken off it.
+    """TC09 (Figure/Fig.) is covered in one direction, and says so.
 
-    JACoW wants 'Figure 1:' in a caption and 'Fig. 1' in running text, so the
-    editors correct in both directions and a rule would have to judge context.
-    On the editors' own advice it is theirs, not ours.
+    JACoW wants 'Fig. 1' in running text and 'Figure 1' to start a sentence or
+    in a caption. The running-text direction is a suggestion (BODY-FIG-01,
+    BODY-EQ-01: the editors made it four times in five); the other stays a
+    finding the editor judges, so the code is partial, not covered.
     """
     from src.indico_client import tags as vocabulary
 
     assert "TC09" not in vocabulary.BUILDABLE_NEXT
-    assert "out of scope" in vocabulary.OUT_OF_REACH["TC09"]
-
     corpus = load(conference)
     corpus.papers[0].tags = ["TC09"]
     row = {r.code: r for r in tag_report(corpus)}["TC09"]
 
-    assert row.status != "buildable"
+    assert row.status == PARTIAL
+    assert "BODY-FIG-01" in row.detail and "caption" in row.detail
 
 
 def test_a_code_that_is_only_half_implemented_is_not_called_covered(
         conference: Path):
-    """TC08 finds an unresolved citation but not a figure nobody referenced.
-
-    Reporting that as 'covered' would hide the gap the report exists to show.
+    """TC03: the caption's place and the rules are suggested, the rendered
+    table is not looked at. Reporting that as 'covered' would hide the gap the
+    report exists to show.
     """
     corpus = load(conference)
-    corpus.papers[0].tags = ["TC08", "TC14"]
+    corpus.papers[0].tags = ["TC03", "TC08", "TC14"]
 
     rows = {r.code: r for r in tag_report(corpus)}
 
-    assert rows["TC08"].status == PARTIAL
-    assert "not implemented" in rows["TC08"].detail
+    assert rows["TC03"].status == PARTIAL
+    assert "rendered table" in rows["TC03"].detail
+    assert rows["TC08"].status == COVERED       # citations and floats nobody refers to
     assert rows["TC14"].status == COVERED
 
 

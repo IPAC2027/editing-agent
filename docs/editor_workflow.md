@@ -145,6 +145,25 @@ rule that produced them and a whole rule can be accepted at once.
 `word_references.html` is still written, because it is the only place the
 *reasons* fit.
 
+Corrections are written **in place** (`src/output/docx_tracked.py`,
+`apply_spans`): only the runs holding the changed words are wrapped in
+`w:del`, and the new words go beside them in a `w:ins`. Links, equations,
+fields, pictures and the formatting of untouched words are left as they were.
+Before, a paragraph holding a link, a field or an equation was either skipped
+(15% of the paragraphs editors changed on NAPAC2025 and HIAT2025) or rebuilt
+whole, which flattened 75 of 117 reference corrections with a link to the
+first run's formatting. A paragraph is read through `src/parser/docx_text.py`,
+which knows where each character lives and which may never be rewritten (an
+equation, a picture, a `SEQ` figure number, a citation manager's field).
+
+The text gets the body help LaTeX papers get, as suggestions: "Figure" →
+"Fig." within a sentence, doubled words, missing spaces, spelling (local
+model, at preparation), grammar (local model, on demand, the same guard), and
+FLOAT-REF-01 for a figure or table never cited. The reference reader also finds
+the lists it used to miss: a "REFERENCE" heading, a Word-numbered list,
+references typed in a heading style, a Mendeley or Zotero bibliography
+(WORD-CITEMGR-01 says so).
+
 ## 5. A check that cannot verify says so
 
 Every external lookup used to swallow its exception and return `None`, so
@@ -238,6 +257,8 @@ The permitted uses live in `src/llm/classify.py`, and each one is
 | `classify_reference_type` | Replaces a regex cascade | One token from a closed set of eight. Anything else is a parse failure. |
 | `segment_reference` | Where 1,000 lines of extraction regex are brittle | **Verbatim only**: every character of every field must be a contiguous substring of the input, checked in code. One failed field discards the whole response. |
 | `adjudicate_finding` | Directly attacks false positives | `CONFIRM`/`REJECT`/`UNSURE` plus a quote that must appear in the text. Used only to **hide** findings, never to add one: a wrong suppression leaves the editor where they were without the tool; a wrong addition sends them chasing nothing. |
+| `src.checks.spelling` | A word list alone flags names and terms, about eight a paper | The model judges one flagged word at a time. Its correction is kept only if it is one word, at most two letters from the original, and itself in the word lists; it becomes a suggestion (SPELL-01), never an automatic change. Run while a paper is prepared, only with the model on. |
+| `src.autofix.grammar` | Grammar has no word list; on 89 paragraphs the model found about 40 real slips, 15 the editors missed | Run per paper, on demand, from the desk. Each fix must sit once, as whole words, in running text, and pass `acceptable()`: only function words of the same class, word endings, misspellings two letters away, spacing, hyphens, capitals and punctuation may change; LaTeX, maths, numbers, brackets, negation and content words may not. Suggestions only (GRAMMAR-01). |
 
 Three practices that matter more with a 7–8B local model than a hosted one, and
 that live in code rather than in the prompt:

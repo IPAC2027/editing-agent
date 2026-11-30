@@ -25,6 +25,7 @@ roles), the desk says so rather than apply a change nobody needs.
 
 from __future__ import annotations
 
+import logging
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -40,6 +41,8 @@ from src.checks.title_authors import (
 )
 from src.desk import files
 from src.desk.state import ReviewState, TitleAuthorState
+
+log = logging.getLogger(__name__)
 
 GRACE = timedelta(hours=48)
 FRONT_CACHE = "front_matter.json"
@@ -119,10 +122,12 @@ def front_for(folder: Path, report: dict) -> FrontMatter | None:
                 and cached["front_matter"].get("version") == FRONT_MATTER_VERSION):
             return FrontMatter.model_validate(cached["front_matter"])
     except Exception:  # noqa: BLE001 — no cache, or a stale one: read the source
+        log.debug("ignored", exc_info=True)
         pass
     try:
         front = front_matter_of(source)
     except Exception:  # noqa: BLE001 — an unreadable source is "cannot compare"
+        log.debug("ignored", exc_info=True)
         return None
     if front is not None:
         try:
@@ -279,7 +284,8 @@ def view(*, front: FrontMatter | None, prepared: bool, state: ReviewState,
     status = status_of(comparison, ta, now)
     plan = ta.plan if ta.sent_at else (
         plan_of(comparison) if comparison and comparison.differs else {})
-    deadline = _parse(ta.deadline) if ta.sent_at else deadline_from(now)
+    # (an unreadable recorded deadline counts from now, like one never set)
+    deadline = (_parse(ta.deadline) if ta.sent_at else None) or deadline_from(now)
 
     email = ""
     if plan:
@@ -415,7 +421,12 @@ def word_author_addition(source_path: Path, people: list[dict]) -> tuple[int, st
     front = read_front_matter(source_path)
     if not front.author_paragraphs:
         return None
+    from src.parser.docx_text import body_paragraphs, paragraph_text
+
     index = front.author_paragraphs[-1]
-    before = docx.Document(str(source_path)).paragraphs[index].text
+    paragraphs = body_paragraphs(docx.Document(str(source_path)))
+    if index >= len(paragraphs):
+        return None
+    before = paragraph_text(paragraphs[index])
     lines = [", ".join(names) + (f", {aff}" if aff else "") for names, aff in _groups(people)]
     return index, before, before + "".join("\n" + line for line in lines)

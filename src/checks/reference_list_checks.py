@@ -12,6 +12,7 @@ numbered from [1] without gaps, and that citations first appear in order.
 
 from __future__ import annotations
 
+from typing import Any
 from src.models import Finding, Severity
 
 
@@ -32,7 +33,7 @@ def _add(findings: list[Finding], check_id: str, sev: Severity, msg: str,
 
 
 
-def check_references_section(pw: object, findings: list[Finding]) -> None:
+def check_references_section(pw: Any, findings: list[Finding]) -> None:
     """REF-SEC-01: document must contain a section titled 'REFERENCES'."""
     if not pw.has_references_section:
         _add(findings, "REF-SEC-01", Severity.ERROR,
@@ -43,7 +44,7 @@ def check_references_section(pw: object, findings: list[Finding]) -> None:
 # REF-NUM-01/02 — reference numbering
 # ---------------------------------------------------------------------------
 
-def check_reference_numbering(pw: object, findings: list[Finding]) -> None:
+def check_reference_numbering(pw: Any, findings: list[Finding]) -> None:
     """REF-NUM-01/02: entries must start with [n]; must be consecutive from [1]."""
     if not pw.references:
         if pw.has_references_section:
@@ -67,7 +68,7 @@ def check_reference_numbering(pw: object, findings: list[Finding]) -> None:
 # CITE-TEXT-01/02 — in-text citation format and ordering
 # ---------------------------------------------------------------------------
 
-def check_citation_order(pw: object, findings: list[Finding]) -> None:
+def check_citation_order(pw: Any, findings: list[Finding]) -> None:
     """CITE-TEXT-02: in-text citation numbers must be non-decreasing on first use."""
     seen: dict[int, int] = {}  # number → paragraph_index of first use
     max_first_para: int = -1

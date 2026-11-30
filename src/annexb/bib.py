@@ -36,6 +36,7 @@ and where each new value came from.
 
 from __future__ import annotations
 
+import logging
 import re
 import shutil
 import subprocess
@@ -47,6 +48,8 @@ from src.annexb import categories, conferences
 from src.annexb.model import MONTHS, Name, Outcome, Problem, Ref
 from src.annexb.names import parse_name
 from src.annexb.parse import Parsed
+
+log = logging.getLogger(__name__)
 
 _MONTH_NUMBER = {m[:3].lower(): i + 1 for i, m in enumerate(MONTHS)}
 _MACRO_MONTHS = {m[:3].lower() for m in MONTHS}
@@ -691,7 +694,7 @@ def check_entries(source: str, *, lookups: bool = True, llm: bool | None = None
             results.append(EntryResult(e.key, e, out, source[e.start:e.end], ""))
             continue
         out.raw = r.copy()
-        normalise(r, out, online=lookups, llm=llm)
+        normalise(r, out, online=lookups)
         p = Parsed(ref=r, title_quoted=True, authors_ok=True)
         if lookups:
             complete(p, out, llm=llm)
@@ -782,6 +785,7 @@ def _biber() -> str | None:
     try:
         ok = subprocess.run([exe, "--version"], capture_output=True, timeout=60).returncode == 0
     except Exception:  # noqa: BLE001
+        log.debug("ignored", exc_info=True)
         ok = False
     if ok:
         return exe

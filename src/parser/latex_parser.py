@@ -365,7 +365,7 @@ def parse_latex(tex_path: Path) -> Paper:
         citation_order=citation_order,
     )
     # Attach parser metadata as extra attributes for use by checks
-    paper.__dict__['_pt'] = pt
+    vars(paper)['_pt'] = pt
     return paper
 
 

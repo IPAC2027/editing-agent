@@ -21,11 +21,14 @@ damaged reference.
 
 from __future__ import annotations
 
+import logging
 import re
 
 from src.edits import Confidence, Edit, Evidence, Tier, make_edit
 from src.models import Finding, Paper, Severity
 from src.references import check_rewrite, sent_case_report
+
+log = logging.getLogger(__name__)
 
 def _case_report(text: str, *, evidence: set[str] | None = None):
     """Sentence-case *text*, letting a model resolve abstentions if configured.
@@ -38,6 +41,7 @@ def _case_report(text: str, *, evidence: set[str] | None = None):
 
         return resolve_title_casing(text, evidence=evidence)
     except Exception:  # noqa: BLE001 — a model problem never blocks a run
+        log.debug("ignored", exc_info=True)
         return sent_case_report(text, evidence=evidence)
 
 

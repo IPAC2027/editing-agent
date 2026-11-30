@@ -22,6 +22,7 @@ Two guards decide what gets into that document:
 
 from __future__ import annotations
 
+import logging
 import json
 import re
 from pathlib import Path
@@ -34,6 +35,8 @@ from src.models import Finding, Severity
 from src.output.word_report import write_word_reference_report
 from src.parser.word_parser import parse_word
 from src.references import reference_record, screen_reference
+
+log = logging.getLogger(__name__)
 
 
 class WordPrescreenResult:
@@ -62,19 +65,33 @@ class WordPrescreenResult:
         self.corrections = corrections or []
 
 
-def prescreen_word(folder: Path) -> WordPrescreenResult:
-    """Screen a Word submission and write tracked changes plus a report."""
+def prescreen_word(folder: Path, *, llm: bool = False) -> WordPrescreenResult:
+    """Screen a Word submission and write tracked changes plus a report.
+
+    With *llm*, the local model judges the words the word lists do not know
+    (SPELL-01, src.checks.spelling).
+    """
     STATUS.reset()
 
     doc_path = _find_word_doc(folder)
     parsed = parse_word(doc_path)
     findings = run_all(parsed)
+    managers = sorted({r.citation_manager for r in parsed.references if r.citation_manager})
+    if managers:
+        manager = managers[0].split("_")[0].title() if "_" in managers[0] else managers[0]
+        findings.append(Finding(
+            check_id="WORD-CITEMGR-01", severity=Severity.INFO,
+            message=(f"The reference list is kept by a citation manager ({manager}). "
+                     "Corrections are written into it as tracked changes, but refreshing "
+                     "the citations in Word would replace them; the final file should "
+                     "have the citation fields converted to plain text.")))
 
     # Body text and reference forms, shared with the LaTeX path.
     from src.checks import body_checks
     try:
         body, abstract = body_checks.word_paragraphs(doc_path)
     except Exception:  # noqa: BLE001 — an unreadable body must not stop the reference checks
+        log.debug("ignored", exc_info=True)
         body, abstract = [], None
     findings.extend(body_checks.check_body_text(body, abstract))
 
@@ -83,6 +100,7 @@ def prescreen_word(folder: Path) -> WordPrescreenResult:
     try:
         findings.extend(word_front_checks.run_all(doc_path))
     except Exception:  # noqa: BLE001 — never let these block the reference checks
+        log.debug("ignored", exc_info=True)
         pass
     # Unpublished/submitted reference forms are corrected by the formatter
     # itself below, so body_checks.check_reference_forms is not run here.
@@ -142,6 +160,7 @@ def prescreen_word(folder: Path) -> WordPrescreenResult:
 
         more: list[dict] = []
         split = None
+        paragraph_after = None
         if ref.paragraph_count == 2 and ref.paragraph_text:
             split = _split_link_paragraph(ref, corrected)
             if split is not None:
@@ -229,38 +248,33 @@ def prescreen_word(folder: Path) -> WordPrescreenResult:
     # --- Main text: corrections as tracked changes -------------------
     # Each fix is its own correction (decided on the desk); the fixes in one
     # paragraph are combined into one rewrite of that paragraph.
-    from src.autofix.word_body_fixes import apply_fixes, body_fixes
+    from src.autofix.word_body_fixes import apply_fixes, body_fixes, span_correction
+    model_name = ""
+    if llm:
+        from src.llm import client as llm_client
+        model_name = llm_client.settings()["model"]
     try:
-        text_fixes, text_findings, para_text = body_fixes(doc_path)
+        text_fixes, text_findings, para_text = body_fixes(doc_path, spelling=llm,
+                                                          model=model_name)
     except Exception:  # noqa: BLE001 — never let the main text block the references
+        log.warning("the main text of %s could not be checked", doc_path.name, exc_info=True)
         text_fixes, text_findings, para_text = [], [], {}
     findings.extend(text_findings)
     by_paragraph: dict[int, list] = {}
     for fix in text_fixes:
         by_paragraph.setdefault(fix.paragraph_index, []).append(fix)
-        before = para_text[fix.paragraph_index]
-        context_start = max(0, fix.start - 30)
-        corrections.append({
-            "id": f"W{len(corrections) + 1:03d}",
-            "tier": fix.tier,
-            "check_id": fix.check_id,
-            "checks": [fix.check_id],
-            "reference": None,
-            "paragraph_index": fix.paragraph_index,
-            "before": before,
-            "after": apply_fixes(before, [fix]),
-            "spans": [{"start": fix.start, "end": fix.end, "after": fix.after}],
-            "shown_before": ("…" if context_start else "") + before[context_start:fix.end + 30],
-            "shown_after": ("…" if context_start else "")
-            + before[context_start:fix.start] + fix.after + before[fix.end:fix.end + 30],
-            "message": fix.message,
-            "more": [],
-        })
+        extra = ({"rule": "Spelling, judged by the local model", "evidence": model_name
+                  or "local model"} if fix.check_id == "SPELL-01" else {})
+        corrections.append(span_correction(
+            f"W{len(corrections) + 1:03d}", fix.tier, fix.check_id, fix.paragraph_index,
+            para_text[fix.paragraph_index], fix.start, fix.end, fix.after, fix.message,
+            **extra))
     for index, group in by_paragraph.items():
         before = para_text[index]
         rewrites.append(ParagraphRewrite(
             paragraph_index=index, before=before, after=apply_fixes(before, group),
             author=f"JACoW prescreen ({', '.join(sorted({f.check_id for f in group}))})",
+            spans=[(f.start, f.end, f.after) for f in group],
         ))
 
     # --- Layout: paragraph and heading formatting (tracked) ------------
@@ -269,10 +283,12 @@ def prescreen_word(folder: Path) -> WordPrescreenResult:
     try:
         layout_fixes, layout_findings = format_fixes(doc_path)
     except Exception:  # noqa: BLE001
+        log.debug("ignored", exc_info=True)
         layout_fixes, layout_findings = [], []
     try:
         layout_findings += audit_findings(doc_path)
     except Exception:  # noqa: BLE001
+        log.debug("ignored", exc_info=True)
         pass
     run_in = [f for f in layout_findings if f.check_id == "WORD-HEAD-04"]
     if run_in:
@@ -618,6 +634,7 @@ def _write_word_report_json(
     try:
         front_matter = front_matter_of(doc_path).model_dump()
     except Exception:  # noqa: BLE001 — the comparison is optional; the report is not
+        log.debug("ignored", exc_info=True)
         front_matter = None
     payload = {
         "schema_version": 2,

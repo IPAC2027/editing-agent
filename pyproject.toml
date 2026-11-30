@@ -23,6 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "pyright>=1.1.400",
     "pytest>=8",
     "respx>=0.21",
     "reportlab>=4",
@@ -35,6 +36,16 @@ aiagent = "main:main"
 markers = [
     "network: test that requires external network access",
 ]
+
+# The type check CI runs (`uv run pyright`). Errors fail the build; a value that
+# may be None used without a check is only a warning for now, because the
+# reference rules do it on purpose with regular-expression matches.
+[tool.pyright]
+include = ["src", "main.py"]
+exclude = ["src/checks/vendor", "src/knowledge", "**/__pycache__"]
+pythonVersion = "3.11"
+typeCheckingMode = "standard"
+reportOptionalMemberAccess = "warning"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src", "main.py"]

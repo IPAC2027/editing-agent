@@ -35,6 +35,24 @@ formatter became the single reference engine.
     editor nothing they did not already have, while a wrong addition costs them
     a wild-goose chase.
 
+Two more live beside the text they check, and both only ever produce a
+suggestion the editor decides:
+
+:mod:`src.checks.spelling`
+    Is this word, which the word lists do not know, a misspelling, and of
+    what? The answer is kept only if the correction is one word, at most two
+    letters away, and itself in the word lists.
+
+:mod:`src.autofix.grammar`
+    Small grammatical fixes in the body's running text, run per paper on
+    demand. This is the one use where a model proposes wording, so every fix
+    passes :func:`src.autofix.grammar.acceptable`: only function words, word
+    endings, close misspellings, spacing, capitals and punctuation may change
+    — never LaTeX, maths, numbers, brackets, negation or a content word.
+    Word papers use the same call and guard (:mod:`src.autofix.word_grammar`);
+    an equation or picture is shown to the model as "…", which no fix may
+    contain.
+
 Three practices that matter more with a 7–8B local model than a hosted one, and
 are enforced here rather than left to the prompt:
 

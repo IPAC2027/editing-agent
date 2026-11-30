@@ -27,6 +27,7 @@ by default (``LLM_BASE_URL``, Ollama), named by ``REFERENCE_FIX_MODEL`` or
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections.abc import Callable
@@ -35,6 +36,8 @@ from dataclasses import dataclass, field
 from src.refcheck.difficulty import Difficulty
 from src.refcheck.fixer import errors, fix, lint
 from src.refcheck.model import split
+
+log = logging.getLogger(__name__)
 
 SYSTEM = (
     "You correct one reference from the reference list of a JACoW conference paper "
@@ -176,7 +179,7 @@ def recase_title(text: str) -> tuple[str | None, tuple[str, ...]]:
     if not title:
         return None, ()
     casing = resolve_title_casing(title)
-    if casing.unsure or not casing.changed or casing.text == title:
+    if casing.unsure or not casing.changed or casing.text == title or not parts.title:
         return None, tuple(casing.unsure)
     return text[:parts.title[0]] + casing.text + text[parts.title[1]:], ()
 
@@ -200,6 +203,7 @@ def repair(d: Difficulty, *, model: str | None = None, attempts: int = 2,
         try:
             recased, _ = recase(text)
         except Exception:  # noqa: BLE001 — the title stays for the editor
+            log.debug("ignored", exc_info=True)
             recased = None
         if recased:
             old_title, new_title = split(text).get(split(text).title), \
@@ -221,6 +225,7 @@ def repair(d: Difficulty, *, model: str | None = None, attempts: int = 2,
                 raw = chat(SYSTEM, task.for_model(feedback), model=name,
                            temperature=0.0 if attempt == 1 else 0.3, timeout=wait)
             except Exception:  # noqa: BLE001 — no model: the editor has the description
+                log.debug("ignored", exc_info=True)
                 break
             answer = clean(raw)
             polished = fix(answer, kind=d.kind, facts=d.facts)

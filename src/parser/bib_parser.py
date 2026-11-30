@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 import re
 from pathlib import Path
 
@@ -81,7 +82,7 @@ def parse_bib(bib_path: Path) -> list[Reference]:
     # before handing off to the parser.
     text = _strip_inline_bib_comments(text)
 
-    parser = BibTexParser(common_strings=True)
+    parser: Any = BibTexParser(common_strings=True)   # the library ships no usable types
     # bibtexparser only defines month abbreviations (jan, feb, …).
     # Some .bib files use full unquoted names (month = february) which
     # cause UndefinedString exceptions.  Add them here.

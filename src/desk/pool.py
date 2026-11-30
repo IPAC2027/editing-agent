@@ -43,6 +43,7 @@ own page, which still answers this computer only.
 
 from __future__ import annotations
 
+import logging
 import atexit
 import hmac
 import json
@@ -60,14 +61,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from src.desk import bundle, files
+from src.desk import bundle, files, locks
 from src.desk import claim as claim_module
 from src.desk import me as me_module
 from src.desk.me import Me
 
+log = logging.getLogger(__name__)
+
 POOL_PORT = 8770
 CODE_SETTING = "pool_code"
 ACTIVITY_FILE = "pool_activity.json"
+#: When each editor's desk was last heard from, kept across a restart of this desk.
+EDITORS_FILE = "pool_editors.json"
+#: An editor's desk sends a heartbeat every 15 seconds while it runs; one not
+#: heard from for this long is shown as disconnected.
+ONLINE_FOR = 60.0
 BACKUP_DIR = ".pool_backups"
 KEEP_BACKUPS = 5
 #: In the pool folder while the chief's desk shares it: which port, which process.
@@ -125,6 +133,26 @@ class NotHeld(Exception):
     """A send or download from a desk that does not hold the paper (HTTP 409)."""
 
 
+def _rewrite_editing_version(folder: Path) -> None:
+    """``Editing_Files/`` in the pool, written again from the review state just received.
+
+    The editing version never travels (see :mod:`src.desk.workfolder`): the
+    chief's desk writes its own. A failure here is not the editor's problem,
+    so it never fails their send; the next look at the paper writes it again.
+    """
+    from src.desk import paper as paper_module
+    from src.desk import workfolder
+
+    try:
+        with locks.paper(folder):
+            paper = paper_module.Paper(folder)
+            if paper.screened:
+                workfolder.sync(paper)
+    except Exception:  # noqa: BLE001 — written again at the next look at the paper
+        log.warning("the editing version of %s was not rewritten", folder.name,
+                    exc_info=True)
+
+
 class Pool:
     """The papers folder on the chief's computer, as editors' desks see it."""
 
@@ -141,7 +169,11 @@ class Pool:
         self.lock = threading.Lock()
         # The chief's own desk: an editor's desk must have settings of its own.
         self.own_desk_id = me_module.current().desk_id
-        self.editors: dict[str, dict] = {}       # desk id -> who, last seen
+        self.started = time.time()
+        # desk id -> who, last seen (epoch seconds in "seen"); read back after a
+        # restart, so a desk closed before it is still known as disconnected.
+        self.editors: dict[str, dict] = self._load_editors()
+        self._saved_editors = 0.0
         # desk id -> the editor's Indico user, as their desk vouched for it
         # with their own token ({"id", "name"}); none for an editor who has
         # not connected an Indico account (then their name is matched).
@@ -362,7 +394,9 @@ class Pool:
             raise bundle.BadBundle("it holds no review state")
         from src.desk.state import ReviewState
 
-        with self.lock:
+        # The paper's lock first (this desk may be showing the paper, which reads
+        # the files being replaced), then the pool's: see src.desk.locks.
+        with locks.paper(folder), self.lock:
             self._require(folder, me)
             held = claim_module.current(folder)
             before = ReviewState.load(folder)
@@ -384,6 +418,7 @@ class Pool:
             released = claim_module.release(folder, me) if release else False
         if released:
             self._released(paper, folder, me, reason, mode=held.mode if held else "edit")
+        _rewrite_editing_version(folder)
         return {"paper": paper, "received_at": received, "released": released}
 
     def _edited(self, folder: Path, me: Me, before, *, editing: bool) -> None:
@@ -586,9 +621,17 @@ class Pool:
         freed = (activity.get(paper) or {}).get("freed_indico")
         here = None
         if held is not None:
+            from src.desk.state import ReviewState, hold_view
+
             ident = self.identities.get(held.desk_id) or {}
+            own = held.desk_id == self.own_desk_id
             here = {"who": held.who, "mode": held.mode, "since": held.since,
-                    "indico_id": held.indico_id or ident.get("id")}
+                    "indico_id": held.indico_id or ident.get("id"),
+                    # The chief's managing desk holds a paper only from older
+                    # versions; it is connected whenever this page is open.
+                    **({"connected": True, "last_seen": ""} if own
+                       else self.connection(held.desk_id)),
+                    "aside": hold_view(ReviewState.load(folder))}
         taken = ""
         if here and in_indico:
             same = ((here["indico_id"] and here["indico_id"] == in_indico.editor_id)
@@ -639,10 +682,52 @@ class Pool:
 
     def seen(self, me: Me) -> None:
         ident = self.identities.get(me.desk_id) or {}
-        self.editors[me.desk_id] = {"name": me.name, "machine": me.machine,
-                                    "indico_id": ident.get("id"),
+        known = self.editors.get(me.desk_id) or {}
+        self.editors[me.desk_id] = {"name": me.name or known.get("name", ""),
+                                    "machine": me.machine or known.get("machine", ""),
+                                    "indico_id": ident.get("id") or known.get("indico_id"),
                                     "editing_manager": bool(ident.get("manager")),
-                                    "last_seen": _now()}
+                                    "last_seen": _now(), "seen": time.time()}
+        # Written now and then, not at every heartbeat.
+        if time.time() - self._saved_editors > 30 or not known:
+            self._saved_editors = time.time()
+            try:
+                files.write_text(self.root / EDITORS_FILE, json.dumps(self.editors, indent=2))
+            except OSError:
+                pass
+
+    def _load_editors(self) -> dict:
+        found = _read_json(self.root / EDITORS_FILE)
+        return {k: v for k, v in found.items() if isinstance(v, dict)}
+
+    def connection(self, desk_id: str) -> dict:
+        """Whether the desk *desk_id* is running and reaching this one.
+
+        ``connected`` is True (heard from in the last minute), False (not), or
+        None (not heard from since this desk started, a minute ago at most).
+        """
+        entry = self.editors.get(desk_id) or {}
+        seen = float(entry.get("seen") or 0)
+        if seen and time.time() - seen <= ONLINE_FOR:
+            connected = True
+        elif time.time() - self.started < ONLINE_FOR:
+            connected = None                     # it may simply not have beaten yet
+        else:
+            connected = False
+        return {"connected": connected, "last_seen": entry.get("last_seen", "")}
+
+    def held_by(self, desk_id: str) -> list[dict]:
+        """The papers the desk *desk_id* holds here, and what for."""
+        from src.desk.state import submission_folders, submission_name
+
+        held = []
+        for folder in submission_folders(self.root):
+            if folder == self.root:
+                continue
+            claim = claim_module.current(folder)
+            if claim is not None and claim.desk_id == desk_id:
+                held.append({"paper": submission_name(folder), "mode": claim.mode})
+        return held
 
     def view(self) -> dict:
         """What the chief's page shows about the door editors come in by."""
@@ -650,14 +735,19 @@ class Pool:
         return {"code": self.code, "port": self.port, "local_only": self.local_only,
                 "addresses": [f"http://{a}:{self.port}" for a in addresses],
                 "given_up": self.given_up(),
-                "editors": sorted((self._editor_view(e) for e in self.editors.values()),
+                "editors": sorted((v for v in (self._editor_view(d, e)
+                                               for d, e in self.editors.items())
+                                   if v["connected"] is not False or v["papers"]
+                                   or time.time() - float(v.get("seen") or 0) < 86400),
                                   key=lambda e: e["last_seen"], reverse=True)}
 
-    def _editor_view(self, entry: dict) -> dict:
+    def _editor_view(self, desk_id: str, entry: dict) -> dict:
         # From the editing team read last (no request to Indico here):
         # True / False, or None when it is not known yet.
         listed = self.sync.listed(entry.get("indico_id")) if self.sync else None
-        return {**entry, "paper_editor": listed}
+        return {**entry, "paper_editor": listed,
+                "connected": self.connection(desk_id)["connected"],
+                "papers": [h["paper"] for h in self.held_by(desk_id)]}
 
 
 def _cannot_take(paper: str, stage: str, mode: str) -> str:
@@ -699,7 +789,7 @@ class PoolHandler(BaseHTTPRequestHandler):
         self.pool = pool
         super().__init__(*args, **kwargs)
 
-    def log_message(self, fmt: str, *args) -> None:  # noqa: A003
+    def log_message(self, format: str, *args) -> None:  # noqa: A002, A003
         return
 
     def _send(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
@@ -784,9 +874,7 @@ class PoolHandler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._error(str(exc), HTTPStatus.BAD_REQUEST)
         except Exception as exc:  # noqa: BLE001
-            import traceback
-
-            traceback.print_exc()
+            log.exception("a request from an editor's desk failed")
             self._error(f"something went wrong on the chief's desk: {exc}",
                         HTTPStatus.INTERNAL_SERVER_ERROR)
 
@@ -800,10 +888,13 @@ class PoolHandler(BaseHTTPRequestHandler):
 
         def work() -> None:
             if parsed.path == "/pool/hello":
+                # Also the editor's desk's heartbeat: it learns which papers are
+                # still its own here (the chief may have freed one meanwhile).
                 conference = self.pool.conference().get("index.json", {})
                 self._json({"pool": self.pool.root.name,
                             "event": conference.get("event_id"),
-                            "indico": conference.get("base_url", "")})
+                            "indico": conference.get("base_url", ""),
+                            "held": self.pool.held_by(me.desk_id)})
             elif parsed.path == "/pool/papers":
                 self._json({"papers": self.pool.papers(me.desk_id, me),
                             "you": self.pool.you(me)})
@@ -857,7 +948,7 @@ def start(pool: Pool, *, host: str = "0.0.0.0") -> ThreadingHTTPServer:
     last_error: OSError | None = None
     for candidate in range(pool.port, pool.port + 20):
         try:
-            server = ThreadingHTTPServer((host, candidate), partial(PoolHandler, pool=pool))
+            server = locks.DeskServer((host, candidate), partial(PoolHandler, pool=pool))
         except OSError as exc:
             last_error = exc
             continue

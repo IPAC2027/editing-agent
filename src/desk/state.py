@@ -22,6 +22,7 @@ anything the agent proposed.
 
 from __future__ import annotations
 
+import logging
 import hashlib
 import json
 import re
@@ -35,6 +36,8 @@ from src.desk import claim as claim_module
 from src.desk import files, plain
 from src.checks.title_authors import IndicoRecord
 from src.desk.indico import Assignment, Conference
+
+log = logging.getLogger(__name__)
 
 STATE_FILENAME = "review_state.json"
 
@@ -92,6 +95,9 @@ class ManualEdit(BaseModel):
     before: str
     after: str
     note: str = ""
+    #: The file of the editing version (``Editing_Files/``) the line is in;
+    #: empty for the paper's main .tex.
+    file: str = ""
     created_at: str = Field(default_factory=_now)
 
     @property
@@ -206,9 +212,12 @@ class ReviewState(BaseModel):
             try:
                 text = path.read_text(encoding="utf-8")
                 return cls.model_validate_json(text)
-            except Exception:  # noqa: BLE001 — retried, then set aside below
+            except (OSError, ValueError):   # retried, then set aside below
                 if attempt < 2:
                     time.sleep(0.1)
+                else:
+                    log.error("%s is broken: set aside as .json.broken, and the "
+                              "paper starts with no decisions", path, exc_info=True)
         # A corrupt state file must not lock a paper: keep a copy, start afresh.
         try:
             files.write_text(path.with_suffix(".json.broken"), text)
@@ -458,10 +467,15 @@ class PaperRow(BaseModel):
 
 
 def _read_json(path: Path) -> dict:
+    """The JSON object in *path*; ``{}`` when there is none, or it cannot be read."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        log.warning("%s could not be read", path, exc_info=True)
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 #: A conference pulled by ``indico-pull`` puts two revisions under each paper:
@@ -585,7 +599,7 @@ def _guess_paper_id(folder: Path) -> str:
 def _suggested_ids(out_dir: Path) -> list[str]:
     """Ids of everything awaiting a decision: span suggestions plus structural."""
     ids: list[str] = []
-    for name in ("edits.json", "edits_bib.json"):
+    for name in ("edits.json", "edits_bib.json", "edits_grammar.json"):
         edits = _read_json(out_dir / name)
         ids += [
             bib_id(e.get("id", "")) if name == "edits_bib.json" else e.get("id", "")

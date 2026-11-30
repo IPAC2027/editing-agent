@@ -13,6 +13,7 @@ the model. An answer that fails the check is sent back once with the reasons.
 
 from __future__ import annotations
 
+import logging
 import json
 import re
 
@@ -21,6 +22,8 @@ from src.annexb.categories import CATEGORIES
 from src.annexb.model import Outcome, Ref
 from src.annexb.names import parse_authors
 from src.annexb.parse import Chunk, Parsed, month_abbr, normalize, parse
+
+log = logging.getLogger(__name__)
 
 _FIELDS = ("authors", "title", "journal", "conference", "proceedings", "book", "editors",
            "edition", "volume", "issue", "pages", "paper_id", "institution", "department",
@@ -93,6 +96,7 @@ def _ask(text: str, feedback: str = "") -> dict | None:
     try:
         raw = client.chat(SYSTEM, user, json_mode=True, temperature=0.0)
     except Exception:  # noqa: BLE001 — no model, no reading
+        log.debug("ignored", exc_info=True)
         return None
     raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip())
     try:
@@ -202,7 +206,7 @@ def read_with_model(text: str) -> tuple[Parsed, Outcome] | None:
         r.note = " ".join(leftover)
         p.chunks = [Chunk(0, 0, r.note)]
     out = Outcome(original=text, ref=r, category=r.category, parsed_by="model")
-    normalise(r, out, online=True, llm=True)
+    normalise(r, out, online=True)
     return p, out
 
 

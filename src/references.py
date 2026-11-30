@@ -26,6 +26,8 @@ engine version is a change to this file and its tests.
 
 from __future__ import annotations
 
+from typing import Any
+import logging
 import os
 import re
 import threading
@@ -53,6 +55,8 @@ from src.models import Finding, Severity
 # correction or a problem for the editor, is on the reference's card; the
 # formatter's line in the terminal read as the final word.
 import logging as _logging
+
+log = logging.getLogger(__name__)
 
 _logging.getLogger("jacow_formatter.constants").addFilter(
     lambda record: not str(record.msg).startswith("All DOI resolution paths failed"))
@@ -139,6 +143,7 @@ def _arxiv_cache():
             try:
                 _arxiv["cache"] = SqliteCache(cache_dir() / "lookups.sqlite")
             except Exception:  # noqa: BLE001 — no cache is slower, not wrong
+                log.debug("ignored", exc_info=True)
                 _arxiv["cache"] = False
         return _arxiv["cache"] or None
 
@@ -175,7 +180,7 @@ def _guarded_get_raw(original):
                   "arXiv could confirm are marked 'not checked'.", flush=True)
         return b""
 
-    get_raw.__wrapped__ = original
+    setattr(get_raw, "__wrapped__", original)
     return get_raw
 
 
@@ -190,7 +195,7 @@ def _install_arxiv_guard() -> None:
     for module in (formatter_sources, formatter_agent):
         current = getattr(module, "_http_get_raw", None)
         if current is not None and not hasattr(current, "__wrapped__"):
-            module._http_get_raw = _guarded_get_raw(current)
+            setattr(module, "_http_get_raw", _guarded_get_raw(current))
 
 
 _install_arxiv_guard()
@@ -394,7 +399,7 @@ class ReferenceResult:
     category: str = ""
     latex: str | None = None
     missing: list[str] = field(default_factory=list)
-    annexb: object | None = None
+    annexb: Any | None = None
 
 
 # Formatter stages whose values come from an authoritative source rather than
@@ -429,7 +434,7 @@ def lookup_changes(result: dict) -> list[LookupChange]:
             value = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
             if field_name not in changes:
                 changes[field_name] = LookupChange(
-                    field_name, value, source=_SOURCE_NAMES.get(entry["stage"], entry["stage"]))
+                    field_name, value, source=str(_SOURCE_NAMES.get(entry["stage"], entry["stage"])))
     for flag in result.get("flags") or []:
         match = _REPLACED_RE.match(str(flag))
         if match and match.group(1) in changes:
@@ -504,6 +509,7 @@ def _journal_substitutions(raw: str, result: dict) -> list[tuple[str, str]]:
                     pairs.append((name, journal))
                     break
             except Exception:  # noqa: BLE001
+                log.debug("ignored", exc_info=True)
                 continue
     return pairs
 
@@ -541,6 +547,7 @@ def _try_reference_model(raw: str, outcome: ReferenceResult, *, label: str,
         answer = client.chat(msgs[0]["content"], msgs[1]["content"], model=model,
                              temperature=0.0, timeout=60).strip()
     except Exception:  # noqa: BLE001 — a model failure leaves the rule-based result
+        log.debug("ignored", exc_info=True)
         return
     answer = re.sub(r"\s+", " ", answer.strip().strip("`")).strip()
     if not answer or answer == plain or answer == outcome.after:
@@ -592,7 +599,7 @@ def doi_form_only(text: str) -> str:
 
 
 def reference_record(result: "ReferenceResult | None", *, n: int, key: str, origin: str,
-                     source: str, outcome=None, **extra) -> dict:
+                     source: str, outcome: Any = None, **extra) -> dict:
     """What the desk's References tab shows for one reference, as JSON.
 
     *origin* is ``bibitem``, ``word`` or ``bib``; *source* is the reference as the
@@ -722,7 +729,7 @@ def _model_wanted(llm: bool | None) -> bool:
     return client.is_enabled()
 
 
-def _doi_facts(plain: str, kind: str, facts: dict) -> object | None:
+def _doi_facts(plain: str, kind: str, facts: dict) -> Any:
     """The DOI's verdict (src.refcheck.doi) folded into the facts the rules use.
 
     A DOI the formatter's lookup supplied is kept only if it passes the same
@@ -733,6 +740,7 @@ def _doi_facts(plain: str, kind: str, facts: dict) -> object | None:
     try:
         report = doi_module.check(plain, kind)
     except Exception:  # noqa: BLE001 — no verdict: nothing changes
+        log.debug("ignored", exc_info=True)
         return None
     if report.status == "found":
         facts["doi"] = (report.doi, report.source)

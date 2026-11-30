@@ -13,6 +13,7 @@ outputs cannot disagree.
 
 from __future__ import annotations
 
+import logging
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +22,8 @@ from src.edits import EditSet
 from src.desk.files import relative_to_paper, write_text
 from src.lookup_status import STATUS
 from src.models import Paper, Severity
+
+log = logging.getLogger(__name__)
 
 
 def write_report(
@@ -65,6 +68,7 @@ def _front_matter(paper: Paper) -> dict | None:
     try:
         front = front_matter_of(Path(paper.source_path))
     except Exception:  # noqa: BLE001 — the comparison is optional; the report is not
+        log.debug("ignored", exc_info=True)
         return None
     return front.model_dump() if front else None
 

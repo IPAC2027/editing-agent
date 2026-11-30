@@ -90,7 +90,7 @@ def test_the_tracked_file_carries_the_main_text_fixes(screened):
 
 
 def test_the_desk_merges_accepted_fixes_in_one_paragraph(tmp_path):
-    from src.desk import paper as desk_paper
+    from src.desk import finish as desk_finish
 
     before = "See Tab. 1 at 90 TeV [1][2]."
     accepted = [
@@ -103,14 +103,15 @@ def test_the_desk_merges_accepted_fixes_in_one_paragraph(tmp_path):
     for span in sorted([s for c in accepted for s in c["spans"]], key=lambda s: s["start"], reverse=True):
         merged = merged[:span["start"]] + span["after"] + merged[span["end"]:]
     assert merged == f"See Table 1 at 90{NBSP}TeV [1][2]."
-    assert hasattr(desk_paper, "_write_reviewed_docx")
+    assert hasattr(desk_finish, "_write_reviewed_docx")
 
 
 def test_finishing_writes_only_the_accepted_main_text_fixes(screened):
     """The reviewed file has every automatic fix and the accepted suggestions."""
     import re
 
-    from src.desk.paper import Paper, _write_reviewed_docx
+    from src.desk.finish import _write_reviewed_docx
+    from src.desk.paper import Paper
 
     folder, body = screened
     paper = Paper(folder)

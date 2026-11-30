@@ -18,7 +18,7 @@ import pytest
 from src.desk import claim as claim_module
 from src.desk import reprepare
 from src.desk.me import Me
-from src.desk.paper import view
+from src.desk.paper_view import view
 from src.desk.server import DeskHandler, JobRunner
 from src.desk.state import ReviewState, worklist
 from src.edits import EditSet

@@ -29,6 +29,7 @@ a name is unambiguous.
 
 from __future__ import annotations
 
+import logging
 import json
 import unicodedata
 from dataclasses import dataclass, field
@@ -39,6 +40,8 @@ from pydantic import BaseModel
 
 from src.checks.title_authors import IndicoRecord, Person, person
 from src.desk import files
+
+log = logging.getLogger(__name__)
 
 PULL_INDEX = "index.json"
 MANIFEST = "manifest.json"
@@ -62,10 +65,15 @@ class Assignment(BaseModel):
 
 
 def _read_json(path: Path) -> dict:
+    """The JSON object in *path*; ``{}`` when there is none, or it cannot be read."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        log.warning("%s could not be read", path, exc_info=True)
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _mtime(path: Path) -> str:

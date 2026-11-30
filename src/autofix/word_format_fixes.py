@@ -96,13 +96,16 @@ def format_fixes(doc_path: Path) -> tuple[list[FormatFix], list[Finding]]:
     findings: list[Finding] = []
     has_body_style = _style_has(document, BODY_STYLE_IDS[0])
     widow_default = _doc_default_widow_control(document)
-    paragraphs = document.paragraphs
+    from src.parser.docx_text import body_paragraphs
+    from src.parser.word_parser import is_references_heading
+
+    paragraphs = body_paragraphs(document)
 
     for index, p in enumerate(paragraphs):
         text = p.text.strip()
         if not text:
             continue
-        if text.upper().startswith("REFERENCES") and len(text) < 15:
+        if is_references_heading(text):
             break
         style = p.style.name if p.style is not None else ""
         style_l = style.lower()

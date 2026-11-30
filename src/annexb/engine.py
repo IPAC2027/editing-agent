@@ -21,6 +21,7 @@ source, in ``Outcome.changes``.
 
 from __future__ import annotations
 
+import logging
 import re
 
 from src.annexb import categories, conferences, journals
@@ -28,6 +29,8 @@ from src.annexb.classify import assign, classify
 from src.annexb.model import MONTHS, Name, Outcome, Problem, Ref
 from src.annexb.names import from_record, same_people
 from src.annexb.parse import Parsed, month_abbr, normalize, parse
+
+log = logging.getLogger(__name__)
 
 #: What each kind's layout prints; any other field the author gave is dropped (and named).
 PRINTS = {
@@ -66,7 +69,7 @@ PRINTS = {
 # Normalising what the author wrote
 # ---------------------------------------------------------------------------
 
-def _sentence_case(title: str, *, llm: bool | None = None) -> tuple[str, list[str]]:
+def _sentence_case(title: str) -> tuple[str, list[str]]:
     """The title in sentence case; (title, words left as written because unsure)."""
     from src.references import sent_case_report
 
@@ -75,6 +78,7 @@ def _sentence_case(title: str, *, llm: bool | None = None) -> tuple[str, list[st
     try:
         report = sent_case_report(title)
     except Exception:  # noqa: BLE001
+        log.debug("ignored", exc_info=True)
         return title, []
     text, unsure = report.text, list(report.unsure)
     # a name's possessive keeps its capital: "Green's functions", "Maxwell’s equations"
@@ -87,21 +91,13 @@ def _sentence_case(title: str, *, llm: bool | None = None) -> tuple[str, list[st
         if re.search(rf"\b{re.escape(m.group(1))}\s+{m.group(2).lower()}\b", text):
             text = re.sub(rf"\b({re.escape(m.group(1))})\s+{m.group(2).lower()}\b",
                           rf"\1 {m.group(2)}", text)
-    if unsure and llm:
-        try:
-            from src.llm.classify import resolve_title_casing
-            resolved = resolve_title_casing(text, unsure)
-            if resolved and resolved.text:
-                text, unsure = resolved.text, list(resolved.unsure)
-        except Exception:  # noqa: BLE001 — no model, the deterministic answer stands
-            pass
     return text, unsure
 
 
-def normalise(r: Ref, out: Outcome, *, online: bool, llm: bool | None) -> None:
+def normalise(r: Ref, out: Outcome, *, online: bool) -> None:
     """Every field in the form Appendix B prints it."""
     if r.title and r.category not in ("online", "technical_report", "handbook", "manual"):
-        cased, unsure = _sentence_case(r.title, llm=llm)
+        cased, unsure = _sentence_case(r.title)
         if cased != r.title:
             r.title = cased
         if unsure:
@@ -211,7 +207,7 @@ def _dropped(p: Parsed, r: Ref) -> list[str]:
     return out
 
 
-def build(text: str, *, online: bool = True, llm: bool | None = None,
+def build(text: str, *, online: bool = True,
           record_type: str = "") -> tuple[Parsed, Outcome]:
     """Parse, classify and normalise one reference (no registry asked yet)."""
     p = parse(text)
@@ -223,7 +219,7 @@ def build(text: str, *, online: bool = True, llm: bool | None = None,
         return p, out
     assign(p, category, normalize(text))
     out.raw = r.copy()
-    normalise(r, out, online=online, llm=llm)
+    normalise(r, out, online=online)
     return p, out
 
 
@@ -318,11 +314,11 @@ def format_reference(text: str, *, lookups: bool = True, llm: bool | None = None
     from src.annexb.complete import complete
     from src.annexb.reader import needs_reader, read_with_model
 
-    p, out = build(text, online=lookups, llm=llm)
+    p, out = build(text, online=lookups)
     if not out.ref.category and out.ref.doi and lookups:
         kind = _record_type(out.ref.doi)              # the DOI's record says what it is
         if kind:
-            p, out = build(text, online=lookups, llm=llm, record_type=kind)
+            p, out = build(text, online=lookups, record_type=kind)
     if needs_reader(p, out) and llm:
         q = read_with_model(text)
         if q is not None:

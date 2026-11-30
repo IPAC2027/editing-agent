@@ -12,7 +12,10 @@ from pathlib import Path
 import pytest
 
 from src.desk import plain
-from src.desk.paper import DeskError, Paper, close_paper, compose, letter_text, view
+from src.desk.finish import close_paper
+from src.desk.letter import letter_text
+from src.desk.paper import DeskError, Paper, compose
+from src.desk.paper_view import view
 from src.desk.state import (
     EditorNote,
     ManualEdit,

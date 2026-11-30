@@ -23,8 +23,11 @@ contributes to both training and evaluation.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -40,6 +43,8 @@ def _script():
     import importlib.util
     script = Path(__file__).resolve().parents[2] / "scripts" / "finetune" / "prepare_dataset.py"
     spec = importlib.util.spec_from_file_location("prepare_dataset", script)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {script}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -54,6 +59,7 @@ def pairs_from_corpus(root: Path) -> list[Pair]:
             old, _ = script.references(paper / "original")
             new, _ = script.references(paper / "current")
         except Exception:  # noqa: BLE001 — one unreadable paper never stops the run
+            log.debug("ignored", exc_info=True)
             continue
         pairs, _ = script.pair_references(old, new)
         out += [Pair(paper.name, label, raw, final) for label, raw, final in pairs]

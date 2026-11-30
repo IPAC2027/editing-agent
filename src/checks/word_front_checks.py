@@ -53,8 +53,11 @@ def read_front_matter(doc_path: Path) -> WordFrontMatter:
     """Title, author line and body paragraphs, by JACoW style name where present."""
     import docx  # python-docx
 
-    paragraphs = [(p.text, (p.style.name if p.style is not None else "") or "")
-                  for p in docx.Document(str(doc_path)).paragraphs]
+    from src.parser.docx_text import OBJECT, body_paragraphs, paragraph_text
+
+    paragraphs = [(paragraph_text(p).replace(OBJECT, ""),
+                   (p.style.name if p.style is not None else "") or "")
+                  for p in body_paragraphs(docx.Document(str(doc_path)))]
     result = WordFrontMatter()
     # The title: the Title-styled paragraphs at the top, taken together — a long
     # title is often typed as two or three, sometimes with an empty one between
@@ -98,8 +101,10 @@ def read_front_matter(doc_path: Path) -> WordFrontMatter:
                  if line.strip() and not re.match(r"\s*[\d*†‡§¶]", line)]
         result.author_names = ", ".join(n for n in names if n)
 
+    from src.parser.word_parser import is_references_heading
+
     for text, _ in paragraphs:
-        if re.fullmatch(r"\s*REFERENCES?\s*", text, re.IGNORECASE):
+        if is_references_heading(text):
             break
         result.body.append(text)
     return result

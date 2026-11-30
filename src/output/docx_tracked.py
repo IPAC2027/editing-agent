@@ -22,10 +22,18 @@ The mapping is deliberately literal:
   every ``FMT-UNIT-01`` at once;
 * character formatting is carried across from the character each fragment came
   from, so an italic journal title stays italic.
+
+Corrections are written *in place* (:func:`apply_spans`): only the runs holding
+the changed words are wrapped in ``w:del``, and the new words go beside them in
+a ``w:ins``. Everything else in the paragraph — links, equations, fields,
+pictures, the formatting of untouched words — is left exactly as it was. A
+paragraph is located and read through :mod:`src.parser.docx_text`, so a span
+computed by a check is the span written here.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import copy
 import difflib
 import re
@@ -43,19 +51,26 @@ except ImportError as exc:  # pragma: no cover
     ) from exc
 
 from src.edits import Edit
+from src.parser.docx_text import body_paragraphs, read_paragraph
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
 @dataclass
 class ParagraphRewrite:
-    """A whole-paragraph replacement to express as tracked changes."""
+    """A paragraph's new text, to express as tracked changes.
+
+    *spans* (``start``, ``end``, new text, on *before*) are the exact changes
+    when the caller knows them; otherwise they are worked out from a word diff
+    of *before* and *after*.
+    """
 
     paragraph_index: int
     before: str
     after: str
     author: str = "JACoW prescreen"
     note: str = ""
+    spans: list[tuple[int, int, str]] | None = None
 
 
 def _revision_id() -> int:
@@ -159,7 +174,199 @@ def _wrap_revision(tag: str, runs: list, author: str):
     return element
 
 
+# ---------------------------------------------------------------------------
+# In place: only the changed words become revisions
+# ---------------------------------------------------------------------------
+
+#: Words, spaces and single symbols; a URL or DOI is one token, so a link is
+#: shown replaced whole rather than in fragments.
+_DIFF_TOKEN_RE = re.compile(r"(?:https?://|doi:|www\.)\S+|\s+|\w+|[^\w\s]", re.IGNORECASE)
+
+
+def diff_spans(before: str, after: str) -> list[tuple[int, int, str]]:
+    """``(start, end, new text)`` turning *before* into *after*, word by word."""
+    a, b = _DIFF_TOKEN_RE.findall(before), _DIFF_TOKEN_RE.findall(after)
+    offsets = [0]
+    for token in a:
+        offsets.append(offsets[-1] + len(token))
+    spans = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
+        if tag != "equal":
+            spans.append((offsets[i1], offsets[i2], "".join(b[j1:j2])))
+    return spans
+
+
+def _content(run) -> list:
+    return [child for child in run if child.tag != qn("w:rPr")]
+
+
+def _split_run_before(run, node) -> None:
+    """Move *node* and what follows it in *run* into a new run just after it."""
+    from docx.oxml import OxmlElement
+
+    children = _content(run)
+    if not children or node is children[0] or node not in children:
+        return
+    new = OxmlElement("w:r")
+    rpr = run.find(qn("w:rPr"))
+    if rpr is not None:
+        new.append(copy.deepcopy(rpr))
+    for child in children[children.index(node):]:
+        new.append(child)
+    run.addnext(new)
+
+
+def _split_at(p, position: int) -> None:
+    """Make *position* (in the paragraph's text) fall between two runs."""
+    from docx.oxml import OxmlElement
+
+    model = read_paragraph(p)
+    for piece in model.pieces:
+        if piece.text and piece.start < position < piece.end and piece.run is not None:
+            node, cut = piece.node, position - piece.start
+            text = node.text or ""
+            node.text = text[:cut]
+            node.set(qn("xml:space"), "preserve")
+            rest = OxmlElement("w:t")
+            rest.set(qn("xml:space"), "preserve")
+            rest.text = text[cut:]
+            node.addnext(rest)
+            _split_run_before(piece.run, rest)
+            return
+    for piece in model.pieces:
+        if not piece.text or piece.run is None:
+            continue
+        if piece.end == position:
+            following = piece.node.getnext()
+            if following is not None:
+                _split_run_before(piece.run, following)
+        elif piece.start == position:
+            _split_run_before(piece.run, piece.node)
+
+
+def _plain_rpr(rpr):
+    """*rpr* without a hyperlink character style, for text added after a link."""
+    if rpr is None:
+        return None
+    rpr = copy.deepcopy(rpr)
+    for style in rpr.findall(qn("w:rStyle")):
+        if "hyperlink" in (style.get(qn("w:val")) or "").lower():
+            rpr.remove(style)
+    return rpr
+
+
+def _top_level(p, element):
+    while element.getparent() is not None and element.getparent() is not p:
+        element = element.getparent()
+    return element
+
+
+def _apply_span(p, start: int, end: int, after: str, author: str) -> int:
+    from docx.oxml import OxmlElement
+
+    if start == end:
+        _split_at(p, start)
+        model = read_paragraph(p)
+        point = model.insertion_point(start)
+        if point is None or not after:
+            return 0
+        piece, side = point
+        rpr = piece.run.find(qn("w:rPr"))
+        anchor, where = piece.run, side
+        if side == "after":
+            same = [q for q in model.pieces if q.container is piece.container and q.text]
+            if piece.container is not model.paragraph and same and same[-1].end == start:
+                anchor, rpr = _top_level(p, piece.container), _plain_rpr(rpr)
+            elif piece.field >= 0 and piece.field in model.field_ends and \
+                    max(q.end for q in model.pieces if q.field == piece.field) == start:
+                anchor, rpr = model.field_ends[piece.field], _plain_rpr(rpr)
+        inserted = _wrap_revision("w:ins", [_make_run(after, rpr, deleted=False)], author)
+        if where == "after":
+            anchor.addnext(inserted)
+        else:
+            anchor.addprevious(inserted)
+        return 1
+
+    _split_at(p, start)
+    _split_at(p, end)
+    model = read_paragraph(p)
+    pieces = model.pieces_in(start, end)
+    runs: list = []
+    for piece in pieces:
+        if piece.run is not None and piece.run not in runs:
+            runs.append(piece.run)
+    if not runs:
+        return 0
+    rpr = runs[0].find(qn("w:rPr"))
+    wrappers = []
+    for run in runs:
+        for node in run.findall(qn("w:t")):
+            gone = OxmlElement("w:delText")
+            gone.set(qn("xml:space"), "preserve")
+            gone.text = node.text
+            node.addprevious(gone)
+            run.remove(node)
+        wrapper = _wrap_revision("w:del", [], author)
+        run.addprevious(wrapper)
+        wrapper.append(run)
+        wrappers.append(wrapper)
+    if after:
+        containers = {id(piece.container) for piece in pieces}
+        anchor = wrappers[-1] if len(containers) == 1 else _top_level(p, wrappers[-1])
+        if anchor is not wrappers[-1]:
+            rpr = _plain_rpr(rpr)
+        anchor.addnext(_wrap_revision("w:ins", [_make_run(after, rpr, deleted=False)], author))
+    return 1
+
+
+def apply_spans(p, spans: Sequence[tuple[int, int, str]], author: str) -> int | None:
+    """Write *spans* (on the text of the ``w:p`` *p*) as tracked changes, in place.
+
+    All or nothing: ``None``, with the paragraph untouched, when any span
+    overlaps another or touches text that cannot be rewritten
+    (:meth:`~src.parser.docx_text.ParagraphText.editable`). Otherwise the
+    number of changes written.
+    """
+    model = read_paragraph(p)
+    ordered = sorted(spans, key=lambda s: (s[0], s[1]))
+    for (a1, b1, _x), (a2, b2, _y) in zip(ordered, ordered[1:]):
+        if a2 < b1 or (a1 == b1 == a2 == b2):
+            return None
+    if not all(model.editable(a, b) for a, b, _after in ordered):
+        return None
+    written = 0
+    for a, b, after in reversed(ordered):        # from the end: earlier offsets hold
+        if a == b and not after:
+            continue
+        written += _apply_span(p, a, b, after, author)
+    return written
+
+
 def _rewrite_paragraph(paragraph, rewrite: ParagraphRewrite) -> int:
+    """Write *rewrite* into *paragraph* as tracked changes.
+
+    In place when the paragraph still reads as *rewrite.before*; a paragraph
+    whose text was taken another way (an older preparation) falls back to the
+    whole-paragraph rewrite below.
+    """
+    model = read_paragraph(paragraph._p)
+    if model.text == rewrite.before:
+        spans = rewrite.spans
+        if spans is not None:
+            rebuilt = rewrite.before
+            for a, b, new in sorted(spans, key=lambda s: s[0], reverse=True):
+                rebuilt = rebuilt[:a] + new + rebuilt[b:]
+            if rebuilt != rewrite.after:
+                spans = None
+        if spans is None:
+            spans = diff_spans(rewrite.before, rewrite.after)
+        if not spans:
+            return 0
+        return apply_spans(paragraph._p, spans, rewrite.author) or 0
+    return _rebuild_paragraph(paragraph, rewrite)
+
+
+def _rebuild_paragraph(paragraph, rewrite: ParagraphRewrite) -> int:
     """Replace *paragraph*'s content with a tracked before/after diff.
 
     Returns the number of revision blocks written.  The diff is computed on
@@ -301,7 +508,7 @@ def write_tracked_docx(
     source_docx: Path,
     out_path: Path,
     rewrites: list[ParagraphRewrite],
-    formats: list[tuple[int, dict, str]] = (),
+    formats: Sequence[tuple[int, dict, str]] = (),
 ) -> tuple[Path, int, list[ParagraphRewrite]]:
     """Copy *source_docx* to *out_path* with *rewrites* as tracked changes.
 
@@ -310,7 +517,11 @@ def write_tracked_docx(
     document is never edited on a stale assumption.
     """
     document = docx.Document(str(source_docx))
-    paragraphs = document.paragraphs
+    paragraphs = body_paragraphs(document)
+    # Revision ids must not repeat ones the document already has.
+    ids = [int(v) for v in document.element.body.xpath(".//@w:id") if str(v).isdigit()]
+    if ids and max(ids) >= _revision_id.counter:  # type: ignore[attr-defined]
+        _revision_id.counter = max(ids) + 1  # type: ignore[attr-defined]
     written = 0
     skipped: list[ParagraphRewrite] = []
 

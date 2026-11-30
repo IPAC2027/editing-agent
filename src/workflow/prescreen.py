@@ -23,6 +23,7 @@ Two invariants hold by construction, and are asserted by the test suite:
 
 from __future__ import annotations
 
+import logging
 import json
 import os
 import re
@@ -34,6 +35,8 @@ from src.edits import Decisions, EditSet, Tier, sha256
 from src.lookup_status import STATUS
 from src.models import Finding, Paper, Severity
 from src.parser import bib_parser, latex_parser
+
+log = logging.getLogger(__name__)
 
 
 class WordSubmissionError(Exception):
@@ -348,7 +351,7 @@ def prescreen(
     if fmt == "word":
         from src.workflow.word_prescreen import prescreen_word
 
-        return prescreen_word(folder)  # type: ignore[return-value]
+        return prescreen_word(folder, llm=llm)  # type: ignore[return-value]
 
     tex_path = _find_tex(folder)
     bib_paths = _find_bibs(folder)
@@ -395,6 +398,9 @@ def prescreen(
         ((ref.n, ref.raw_text or "") for ref in paper.references),
         attach_to_reference=False,
     ))
+    # Figures and tables nobody cites, figure file names, \hline tables.
+    from src.checks import float_checks
+    paper.findings.extend(float_checks.run_all(source, paper.paper_id))
 
     # The author's own PDF: page size, margins, fonts, links, page numbers.
     from src.checks.pdf_checks import find_author_pdf, run_pdf_checks
@@ -419,6 +425,18 @@ def prescreen(
         author_span=getattr(parsed, "author_names_span", None),
         title_span=getattr(parsed, "title_text_span", None),
     )
+    # The body: figures, tables, headings and typing errors, as suggestions.
+    from src.autofix.latex_body_edits import all_body_edits
+    candidates.extend(all_body_edits(source, tex_path.name))
+    # Spelling needs the local model: a word list alone flags names and terms.
+    if llm:
+        from src.checks.spelling import spelling_edits
+        from src.llm import client as llm_client
+
+        spelled, spelling_findings = spelling_edits(
+            source, file=tex_path.name, model=llm_client.settings()["model"])
+        candidates.extend(spelled)
+        paper.findings.extend(spelling_findings)
     reference_records: list[dict] = []
     rewrite_edits, rewrite_findings = bibitem_rewrite_edits(
         source, paper, file=tex_path.name, evidence_words=evidence_words,
@@ -438,6 +456,18 @@ def prescreen(
 
     editset, dropped = EditSet.build(source, tex_path.name, candidates)
     _attach_edit_ids(reference_records, editset)
+    for edit in dropped:
+        # Moving a caption covers the whole table, so a narrower correction
+        # inside it (a unit in the caption) wins; the move is still worth saying.
+        if edit.check_id == "BODY-TAB-01":
+            paper.findings.append(Finding(
+                check_id="BODY-TAB-01",
+                severity=Severity.WARNING,
+                line=source.count("\n", 0, edit.start) + 1,
+                message=("This table's caption is below the table; JACoW puts table "
+                         "captions above. Move it by hand: another correction touches "
+                         "the same table, so it is not offered as a suggestion."),
+            ))
     if dropped:
         paper.findings.append(Finding(
             check_id="EDIT-OVERLAP-01",
@@ -451,6 +481,11 @@ def prescreen(
     # --- Output ----------------------------------------------------------
     out_dir = folder / "aiagent_prescreen"
     _reset_dir(out_dir)
+    # Grammar suggestions are kept only while they still fit the source.
+    from src.autofix import grammar
+    kept_grammar = grammar.read(out_dir)
+    if kept_grammar and kept_grammar.get("source_sha256") != sha256(source):
+        (out_dir / grammar.GRAMMAR_FILE).unlink(missing_ok=True)
 
     from src.output.review import (
         write_git_history,
@@ -474,6 +509,7 @@ def prescreen(
                 encoding="utf-8",
             )
         except Exception:  # noqa: BLE001 — a patch we cannot render is not fatal
+            log.debug("ignored", exc_info=True)
             pass
     write_per_edit_patches(editset, source, out_dir)
     (out_dir / "changes.patch").write_text(
@@ -575,11 +611,11 @@ def prescreen(
         structural=structural,
     )
 
-    paper.__dict__["editset"] = editset
-    paper.__dict__["structural"] = structural
-    paper.__dict__["auto_applied"] = len(auto_ids)
-    paper.__dict__["decisions_pending"] = len(editset.suggested) + len(structural.decisions)
-    paper.__dict__["source_sha256"] = sha256(source)
+    vars(paper)["editset"] = editset
+    vars(paper)["structural"] = structural
+    vars(paper)["auto_applied"] = len(auto_ids)
+    vars(paper)["decisions_pending"] = len(editset.suggested) + len(structural.decisions)
+    vars(paper)["source_sha256"] = sha256(source)
     return paper
 
 
@@ -592,6 +628,11 @@ def prescreen(
 #: editing the paper (dropping it would let a second editor in mid-review).
 EDITOR_OWNED = ("review_state.json", "review_decisions.json", "claim.json")
 
+#: Kept too when a paper is prepared again: the grammar suggestions, which cost
+#: the local model minutes and still fit while the author's source is unchanged
+#: (checked right after the reset, and again whenever the desk loads the paper).
+KEPT_ON_REPREPARE = (*EDITOR_OWNED, "edits_grammar.json")
+
 
 def _reset_dir(out_dir: Path) -> None:
     """Make *out_dir* exist and be empty, keeping anything the editor owns.
@@ -603,7 +644,7 @@ def _reset_dir(out_dir: Path) -> None:
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     keep: dict[str, bytes] = {}
-    for name in EDITOR_OWNED:
+    for name in KEPT_ON_REPREPARE:
         path = out_dir / name
         if path.is_file():
             try:
@@ -615,7 +656,7 @@ def _reset_dir(out_dir: Path) -> None:
         shutil.rmtree(out_dir)
     except OSError:
         for child in sorted(out_dir.rglob("*"), reverse=True):
-            if child.is_file() and child.name not in EDITOR_OWNED:
+            if child.is_file() and child.name not in KEPT_ON_REPREPARE:
                 try:
                     child.unlink()
                 except OSError:
@@ -710,6 +751,7 @@ def apply_decisions(
         try:
             compile_tex(folder, target, tex_path.stem, out_dir)
         except Exception:  # noqa: BLE001 — a failed proof build is reported, not fatal
+            log.debug("ignored", exc_info=True)
             pass
 
     return target, applied, unknown
@@ -823,7 +865,7 @@ def _run_llm_suggestions(paper: Paper, out_dir: Path, source_text: str) -> None:
 
     path = out_dir / "llm_suggestions.md"
     path.write_text("\n".join(lines), encoding="utf-8")
-    paper.__dict__["llm_review_path"] = path.name
+    vars(paper)["llm_review_path"] = path.name
     if successes:
         paper.findings.append(Finding(
             check_id="LLM-REVIEW-01",

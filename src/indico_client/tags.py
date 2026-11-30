@@ -154,6 +154,18 @@ CHECK_TO_TAG: dict[str, str] = {
     "FIG-ARCHIVE-01": "FC04",
     "BUILD-FAIL": "FC06",
 
+    # The body: headings, figures, tables, callouts, typing errors ----------
+    "BODY-HEAD-01": "TC02",
+    "BODY-TAB-01": "TC03",
+    "BODY-TAB-02": "TC03",
+    "BODY-CAP-01": "TC04",
+    "FLOAT-REF-01": "TC08",
+    "BODY-FIG-01": "TC09",
+    "BODY-EQ-01": "TC09",
+    "BODY-TYPO-01": "MP02",
+    "BODY-TYPO-02": "MP02",
+    "SPELL-01": "MP02",
+
     # Everything else -------------------------------------------------------
     "PAGE-LIMIT-01": "MP03",
     "JACOW-CLS-01": "UT01",
@@ -161,7 +173,9 @@ CHECK_TO_TAG: dict[str, str] = {
 
 
 #: Codes the agent cannot propose, and why. Kept as data so the coverage claim
-#: is checked by a test rather than asserted in a README that drifts.
+#: is checked by a test rather than asserted in a README that drifts. A code
+#: that is mapped *and* listed here is partly covered: the text says which part
+#: is still the editor's.
 OUT_OF_REACH: dict[str, str] = {
     "FC00": "a catch-all an editor chooses, not a check",
     "FC02": "needs the rendered image in the PDF",
@@ -172,25 +186,26 @@ OUT_OF_REACH: dict[str, str] = {
     "FP02": "needs the PDF's font table",
     "MP00": "a catch-all an editor chooses, not a check",
     "MP01": "a workflow action, not a property of the paper",
-    "MP02": "spelling is deliberately out of scope",
+    "MP02": "partly: words are judged by the local model, so without one only "
+            "doubled words and a missing space after a full stop are found (a "
+            "word list alone flags names and terms, about eight a paper)",
     "MP04": "an editor's own message",
     "TC00": "a catch-all an editor chooses, not a check",
-    "TC02": "needs the rendered page for paragraphs, headings, indentation and "
-            "column widths. Its one deterministic part — a number and its unit "
-            "split over a line break — is fixed by the non-breaking space edit, "
-            "which is tagged TC12 because that code names the unit itself",
-    "TC03": "needs the rendered table",
-    "TC04": "needs the rendered figure and its caption box",
+    "TC02": "partly: subsection headings in Title Case are suggested; paragraphs, "
+            "indentation and column widths need the rendered page. A number and "
+            "its unit split over a line break is fixed by the non-breaking space "
+            "edit, which is tagged TC12 because that code names the unit itself",
+    "TC03": "partly: the caption above the table and booktabs rules are "
+            "suggested; column widths, alignment and size need the rendered table",
+    "TC04": "partly: the caption's full stop is suggested; margins and the "
+            "caption box need the rendered figure",
     "TC05": "needs the rendered footnote position",
     "TC07": "not implemented: only citation order is checked, not figure, "
             "table or equation numbering",
-    "TC08": "not implemented for figures and tables: only unresolved citations "
-            "are found, not 'never referenced in the text'",
-    "TC09": "out of scope: the correction runs both ways — JACoW wants "
-            "'Figure 1:' in a caption and 'Fig. 1' in running text — so a rule "
-            "would need to judge which context it is in. Measured over two "
-            "conferences the editors go each way about two to one, and a rule "
-            "that guessed would be wrong a third of the time. Left to them.",
+    "TC09": "partly: in running text 'Figure~\\ref' becomes 'Fig.~\\ref' and a bare "
+            "'\\eqref' gains 'Eq.' (the editors made the first change four times in "
+            "five). The other direction — 'Fig.' starting a sentence, 'Figure 1:' in "
+            "a caption — is a finding the editor judges (TXT-FIG-01)",
     "TC10": "needs the rendered graphic",
     "TC11": "needs the rendered equation",
     "UT00": "a catch-all an editor chooses, not a check",
@@ -198,9 +213,9 @@ OUT_OF_REACH: dict[str, str] = {
 }
 
 #: Codes that need no PDF and no judgement — the roadmap this vocabulary hands
-#: us. TC09 was here and was removed on the editors' own advice: a correction
-#: that runs in both directions depending on context is theirs, not ours.
-BUILDABLE_NEXT = ("TC07", "TC08")
+#: us. TC08 left it once figures and tables nobody refers to were found
+#: (FLOAT-REF-01).
+BUILDABLE_NEXT = ("TC07",)
 
 
 def tag_codes_for(check_ids) -> list[str]:

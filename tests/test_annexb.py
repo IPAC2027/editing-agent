@@ -20,7 +20,7 @@ from tests.data.annexb_examples import EXAMPLES
 
 
 def offline(text: str):
-    p, out = build(text, online=False, llm=False)
+    p, out = build(text, online=False)
     return finish(p, out)
 
 

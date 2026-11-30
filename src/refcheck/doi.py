@@ -27,6 +27,8 @@ what differs and any other close records named on the card.
 
 from __future__ import annotations
 
+from typing import Any
+import logging
 import difflib
 import json
 import os
@@ -38,6 +40,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from src.refcheck.model import names, split
+
+log = logging.getLogger(__name__)
 
 DOI_RE = re.compile(r"10\.\d{4,9}/[^\s\"<>]+")
 _TIMEOUT = 10.0
@@ -352,7 +356,9 @@ class _Cache:
                 self.path = cache_dir() / "doi_lookups.json"
                 self.data = json.loads(self.path.read_text(encoding="utf-8"))
             except Exception:  # noqa: BLE001
+                log.debug("ignored", exc_info=True)
                 self.data = {}
+        assert self.data is not None
         return self.data
 
     def get(self, url: str):
@@ -410,7 +416,7 @@ def _retry_after(resp, attempt: int) -> float:
     return max(0.5, min(wait, 10.0))
 
 
-def _get(url: str, params: dict | None = None, service: str = "crossref"):
+def _get(url: str, params: dict | None = None, service: str = "crossref") -> Any:
     """(status, JSON body) or UNREACHABLE. Cached by URL and parameters."""
     import httpx
 
@@ -424,6 +430,7 @@ def _get(url: str, params: dict | None = None, service: str = "crossref"):
     email = os.getenv("CROSSREF_EMAIL", "").strip()
     if email and "crossref" in url:
         agent += f" (mailto:{email})"
+    resp = None
     with STATUS.attempt(service) as outcome:
         for attempt in range(_RETRIES + 1):
             _wait_turn(service)
@@ -438,6 +445,8 @@ def _get(url: str, params: dict | None = None, service: str = "crossref"):
                 time.sleep(_retry_after(resp, attempt))
                 continue
             break
+        if resp is None:
+            return UNREACHABLE
         if resp.status_code not in (200, 404):
             outcome.failed(f"HTTP {resp.status_code}")
             return UNREACHABLE

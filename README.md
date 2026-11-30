@@ -54,7 +54,7 @@ page, so another website open in the same browser cannot drive it.
 | **The list** | Every submission with its status, how many changes await you, and how many problems the author must fix. Click one to open it. For a conference pulled from Indico, also who has each paper there — you, a colleague, or nobody — as of the pull, or of **Check Indico now** (one read-only request). |
 | **1. Title & authors** | For a conference pulled from Indico: the paper's title and author list against Indico's. Where they differ, the paper's title is taken as right and the author list becomes the combined list — after an email the desk drafts gives the author 48 hours to object. Edit the email, open it in your own mail program (the desk sends nothing), press **I've sent it**, and **set the paper aside** until the author replies: it stays yours but leaves your list of papers to do. Applying adds the missing authors to the reviewed files and lists the Indico changes for the editor to make. Also the title's and names' own formatting in the paper. |
 | **2. References** | Each reference as written (left) beside Appendix B's layout (right), changed words marked. Green: rewritten, nothing missing. Red: something the desk cannot fix by itself (a missing part, an unknown kind, a wrong DOI). Grey: already right. Accept, keep as submitted, or edit it yourself; "accept all green". For `\bibitem` papers the right side is LaTeX; for Word, text (a tracked change); for `.bib` papers, the entry's fields for `jacow.bbx` plus how it prints, written to `…_final.bib`. Keyboard: `a` `r` `e` `j` `k`. |
-| **3. The paper** | Like an online LaTeX editor: the source on the left with every suggestion in place (red struck / green inserted), the review list or the PDF on the right. Click a suggestion to decide it (accept, keep, or **Modify…** in your own words); click any other text to edit its line. **Recompile** builds the PDF of the paper as it stands. Problems, sorted by who has to act, and the automatic corrections (each with **Put back as submitted**) are in the review list. Keyboard: `a` `r` `j` `k` `n`. |
+| **3. The paper** | Like an online LaTeX editor: a file tree on the left with the **editing version** (`Editing_Files/`, the working folder: the paper as it stands, compiled for the PDF and left as the final version) and the files **as submitted** (read only); the source in the middle with every suggestion in place (red struck / green inserted, word by word); the review list or the PDF on the right. Other text files of the editing version are edited line by line too. Click a suggestion to decide it (accept, keep, or **Modify…** in your own words); click any other text to edit its line. **Recompile** builds the PDF of the paper as it stands. Problems, sorted by who has to act, and the automatic corrections (each with **Put back as submitted**) are in the review list. Keyboard: `a` `r` `j` `k` `n`. |
 | **4. Editor's panel** | The JACoW tags (TC06, TC12, TC14, FC03, …) proposed from what was corrected, to tick, untick and copy into Indico; the letter to the author, drafted from your decisions and notes; things you found yourself; the files. |
 | **Check a reference list** | Linked from the header. Paste any bibliography; each reference comes back formatted, looked up and checked by the same engine as the papers. Replaces the formatter's separate Streamlit app. |
 
@@ -111,6 +111,13 @@ Indico has not seen), the author/title check (OK, email to send, email sent,
 fixed), whether it is edited and by whom, and its QA (not yet, in QA, passed,
 failed with the note), next to Indico's editor (refreshed every 10 seconds).
 New revisions of papers already downloaded are flagged, not downloaded yet.
+Each editor's desk sends a heartbeat every 15 seconds, so a paper held by a
+desk that was closed or lost the network shows as *desk disconnected, last heard
+…* on the managing page. The editor's desk works offline (changes are saved on
+the editor's computer and sent when the chief's desk answers again), and started
+again it picks up its copies, sends what is waiting, learns which papers are
+still its own, and reopens the paper and tab the editor was on.
+
 A paper is held by whoever took it on the desk *or* in Indico (an editor
 who assigned it to themselves there): either way nobody else can take it to
 edit it, whatever the Indico switch says, and Indico is read again just before
@@ -279,7 +286,15 @@ per-conference style setting is the obvious next piece of work.
 ## What lands on disk
 
 Everything the agent and the desk write goes into an `aiagent_prescreen/`
-folder beside the author's files. The author's files are never touched.
+folder beside the author's files, and the editing version into `Editing_Files/`
+beside them too. The author's files are never touched.
+
+`Editing_Files/` is the paper as it stands, as one LaTeX project: the author's
+files with every correction that stands, the reviewed `.bib` and the lines the
+editor changed in any file. The desk writes it from the author's files and the
+review state each time the paper is shown (so it is never edited by hand and
+never travels between desks: the chief's desk writes its own from the review
+files an editor sends back). The preview PDF is compiled from it.
 
 | File | What it is |
 |---|---|
@@ -443,6 +458,22 @@ off, and any `latexmkrc` that arrived with the paper is deleted first.
   positively known to be ordinary; anything else is left as written and
   reported.
 
+The desk itself:
+
+- **One change to a paper at a time.** The desk answers each request on its own
+  thread; a request that names a paper holds that paper's lock while it reads
+  the review state, changes it and writes it back, so two changes at the same
+  moment are both kept (`src/desk/locks.py`). Between desks, a paper is kept to
+  one editor by its claim.
+- **Whole files only.** Review state, settings and the editing version are
+  written to a temporary file and renamed into place (`src/desk/files.py`).
+- **A failure it survives is still recorded.** The desk does not stop over one
+  unreadable file or one failed lookup, and prints nothing while it runs, so
+  what it swallowed goes to `~/.aiagent/desk.log` (three files of 1 MB at most;
+  `AIAGENT_DEBUG=1` also records the expected failures, such as no model
+  running). The launcher window names the file. Nothing in it leaves the
+  computer and it holds no tokens (`src/desk/desklog.py`).
+
 ## Optional local model
 
 **Fine-tuned reference model.** `docs/finetune.md` describes training Qwen3-14B
@@ -559,18 +590,39 @@ uv run python main.py rules --json
 ```
 src/
 ├── desk/                     the editor's browser workspace
-│   ├── server.py             a local-only web server (standard library only)
-│   ├── ui.py                 the page: one file, no external requests
-│   ├── paper.py              assembling a paper; composing and closing it
-│   ├── state.py             decisions, notes, hand edits, the worklist
+│   ├── server.py             a local-only web server (standard library only): routing, start-up
+│   ├── handler.py            what every route shares: who may ask, the paper named, its lock
+│   ├── routes_paper.py       the routes that change or show one paper
+│   ├── routes_team.py        the chief editor, Indico, and editors joined to the chief's desk
+│   ├── routes_files.py       the page's own files, a paper's files, the file tree
+│   ├── jobs.py               preparing and compiling papers in the background
+│   ├── ui.py                 where the page lives, and the rules its copy follows
+│   ├── static/               the page: index.html, desk.css, js/ (plain scripts, in order)
+│   ├── paper.py              one paper: what the agent prepared, and the text as it stands
+│   ├── paper_view.py         everything the page shows about a paper (the four tabs)
+│   ├── letter.py             the letter back to the author
+│   ├── finish.py             compiling the paper, and finishing it
+│   ├── workfolder.py         Editing_Files/, the editing version
+│   ├── locks.py              one change to a paper at a time
+│   ├── desklog.py            desk.log: what went wrong that the page did not show
+│   ├── state.py              decisions, notes, hand edits, the worklist
 │   └── plain.py              plain English for every check, and the letter phrasing
 ├── edits.py                  Edit, EditSet, Tier — the unit of everything proposed
 ├── lookup_status.py          which external authorities actually answered
 ├── models.py                 Finding, Reference, Paper
 ├── parser/                   .tex → Paper, .bib → References, .docx → ParsedWord
+│   ├── latex_body.py         where floats, captions, tables and prose are in a .tex body
+│   └── docx_text.py          a Word paragraph's text, and where each character lives
 ├── checks/                   deterministic checks, producing findings
+│   ├── float_checks.py       figures and tables nobody cites, figure file names, \hline tables
+│   └── spelling.py           word lists find candidates, the local model judges them
+├── assets/words/             the spelling word lists (English, and accelerator terms)
 ├── autofix/
 │   ├── latex_edits.py        span-anchored edit generators for LaTeX source
+│   ├── latex_body_edits.py   the body: Fig./Eq. callouts, headings, captions, tables, typos
+│   ├── grammar.py            the local model's grammar fixes, on demand, and their guard
+│   ├── word_body_fixes.py    a Word paper's text: units, callouts, captions, typos, spelling
+│   ├── word_grammar.py       grammar on demand for a Word paper (same guard)
 │   ├── reference_edits.py    .bib fields and \bibitem bodies
 │   └── structural.py         reference-list reordering (applied after span edits)
 ├── references.py             the only door to jacow_formatter: tiers, settings, LaTeX round trip
@@ -585,7 +637,7 @@ src/
 │   └── prompts.py            advisory review prompts
 ├── output/
 │   ├── review.py             review.html, per-edit patches, git history
-│   ├── docx_tracked.py       Word tracked changes
+│   ├── docx_tracked.py       Word tracked changes, written in place (only the changed words)
 │   └── report.py             report.md / .json, from the EditSet
 └── workflow/
     ├── prescreen.py          LaTeX end to end, plus `apply`
@@ -600,6 +652,11 @@ the agent (`tests/test_shared_bibliography.py`), comparing every decision with
 `tests/data/shared_bibliography_decisions.json`. The formatter's own
 `agent-contract.yml` runs this suite against each formatter commit, so a change
 there that alters what editors are offered fails before it is released.
+
+Before the tests it runs a type check, `uv run --extra dev pyright` (settings
+under `[tool.pyright]` in `pyproject.toml`): a name that does not exist, a
+variable that may not be set, or syntax Python 3.11 does not have fails the
+build. A value that may be `None` used without a check is a warning for now.
 
 The measurement against real editors runs by hand on a self-hosted runner
 labelled `jacow-corpus`, with the repository variable `JACOW_CORPUS` set to a

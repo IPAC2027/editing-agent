@@ -32,6 +32,7 @@ What an editor gets now
 
 from __future__ import annotations
 
+import logging
 import html
 import json
 import shutil
@@ -42,6 +43,8 @@ from pathlib import Path
 from src.edits import Confidence, Edit, EditSet, Tier
 from src.lookup_status import STATUS, label
 from src.models import Finding, Severity
+
+log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -131,6 +134,7 @@ def write_git_history(
         try:
             target.write_text(editset.apply(source, applied), encoding="utf-8")
         except Exception:  # noqa: BLE001 — never let history-building break a run
+            log.debug("ignored", exc_info=True)
             applied.pop()
             continue
         _git("add", "--", editset.file)

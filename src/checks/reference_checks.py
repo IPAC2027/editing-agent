@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import difflib
 import os
 from enum import Enum
@@ -13,6 +14,8 @@ import httpx
 from src.lookup_status import STATUS, label
 from src.models import Finding, Paper, Reference, Severity
 from src.parser.latex_parser import ParsedTex
+
+log = logging.getLogger(__name__)
 
 
 def _pt(paper: Paper) -> ParsedTex:
@@ -531,6 +534,7 @@ def _extract_crossref_year(message: dict) -> int | None:
             try:
                 return int(parts[0][0])
             except Exception:
+                log.debug("ignored", exc_info=True)
                 continue
     return None
 
@@ -859,6 +863,7 @@ def _lookup_doi_crossref(ref: Reference) -> str | None:
         resp.raise_for_status()
         items = resp.json().get("message", {}).get("items", [])
     except Exception:
+        log.debug("ignored", exc_info=True)
         return None
 
     if not items:
@@ -1049,6 +1054,7 @@ def _images_in_archives(folder: Path) -> dict[str, Path]:
             else:
                 continue
         except Exception:  # noqa: BLE001 — a corrupt archive is not our problem here
+            log.debug("ignored", exc_info=True)
             continue
         for name in names:
             entry = Path(name)

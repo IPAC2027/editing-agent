@@ -260,6 +260,9 @@ def diff_paper(entry: PaperEntry) -> PaperDiff:
 
     before_file = entry.original.main_file()
     after_file = entry.current.main_file()
+    if before_file is None or after_file is None:
+        result.note = "a revision has no main file"
+        return result
     try:
         if entry.kind == "latex":
             before = latex_paragraphs(

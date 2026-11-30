@@ -20,7 +20,7 @@ import pytest
 import respx
 
 from src.desk.indico import LIVE_FILE, refresh, same_person
-from src.desk.paper import view
+from src.desk.paper_view import view
 from src.desk import me as me_module
 from src.desk.server import DeskHandler, JobRunner
 from src.desk.state import submission_folders, worklist

@@ -26,6 +26,7 @@ The routes are Indico's own, verified against a running 3.x instance.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +40,8 @@ from src.indico_client.models import (
     IndicoTag,
     IndicoUser,
 )
+
+log = logging.getLogger(__name__)
 
 TOKEN_ENV = "INDICO_TOKEN"
 KEYRING_SERVICE = "jacow-prescreen"
@@ -98,10 +101,11 @@ def load_token(*, keyring_user: str | None = None) -> str:
     if token:
         return token
     try:
-        import keyring  # noqa: PLC0415 — optional dependency
+        import keyring  # noqa: PLC0415  # pyright: ignore[reportMissingImports] — optional dependency
 
         stored = keyring.get_password(KEYRING_SERVICE, keyring_user or "default")
     except Exception:  # noqa: BLE001 — no keyring on this machine is normal
+        log.debug("ignored", exc_info=True)
         stored = None
     if not stored:
         raise IndicoAuthError(

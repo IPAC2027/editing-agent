@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.desk import claim as claim_module
+from src.desk import locks
 from src.desk.state import ReviewState, bib_id
 
 OUT_DIR = "aiagent_prescreen"
@@ -66,13 +67,14 @@ def fingerprints(folder: Path) -> dict[str, tuple]:
     """Edit id -> what the edit says, for every edit the paper's files name."""
     out = Path(folder) / OUT_DIR
     said: dict[str, tuple] = {}
-    for name in ("edits.json", "edits_bib.json"):
+    for name in ("edits.json", "edits_bib.json", "edits_grammar.json"):
         for e in _read(out / name).get("edits", []):
             edit_id = bib_id(e.get("id", "")) if name == "edits_bib.json" else e.get("id", "")
             said[edit_id] = (name, e.get("check_id", ""), e.get("before", ""),
                              e.get("after", ""), e.get("context_before", ""),
                              e.get("context_after", ""))
-    for c in _read(out / "word_edits.json").get("corrections", []):
+    for c in [*_read(out / "word_edits.json").get("corrections", []),
+              *_read(out / "edits_grammar.json").get("corrections", [])]:
         said[c.get("id", "")] = ("word", c.get("check_id", ""), c.get("before", ""),
                                  c.get("after", ""), str(c.get("paragraph_index", "")),
                                  json.dumps(c.get("format") or {}, sort_keys=True))
@@ -91,52 +93,55 @@ def carry_over(folder: Path, before: dict[str, tuple]) -> dict:
     Returns ``{"kept": n, "dropped": [...]}``; the dropped ones are also recorded
     on the paper.
     """
-    state = ReviewState.load(folder)
-    decided = set(state.decisions) | set(state.edit_notes) | set(state.edit_texts)
-    if not decided:
-        return {"kept": 0, "dropped": []}
-    after = fingerprints(folder)
-    exact: dict[tuple, list[str]] = {}
-    loose: dict[tuple, list[str]] = {}
-    for edit_id, said in after.items():
-        exact.setdefault(said, []).append(edit_id)
-        loose.setdefault(said[:4], []).append(edit_id)
+    # Read, changed and written back as one step: the editor may be deciding
+    # something on this paper at the same moment.
+    with locks.paper(folder):
+        state = ReviewState.load(folder)
+        decided = set(state.decisions) | set(state.edit_notes) | set(state.edit_texts)
+        if not decided:
+            return {"kept": 0, "dropped": []}
+        after = fingerprints(folder)
+        exact: dict[tuple, list[str]] = {}
+        loose: dict[tuple, list[str]] = {}
+        for edit_id, said in after.items():
+            exact.setdefault(said, []).append(edit_id)
+            loose.setdefault(said[:4], []).append(edit_id)
 
-    taken: set[str] = set()
-    moved: dict[str, str] = {}
-    dropped: list[dict] = []
-    for old_id in sorted(decided):
-        said = before.get(old_id)
-        new_id = ""
-        if said is not None:
-            same = [c for c in exact.get(said, []) if c not in taken]
-            # Without the surrounding text, only when it is the only one: two
-            # identical edits in different places must not swap decisions.
-            near = [c for c in loose.get(said[:4], []) if c not in taken]
-            new_id = same[0] if same else (near[0] if len(near) == 1 else "")
-        if new_id:
-            taken.add(new_id)
-            moved[old_id] = new_id
-        else:
-            dropped.append({
-                "id": old_id,
-                "check_id": said[1] if said else "",
-                "before": (said[2] if said else "")[:200],
-                "after": (said[3] if said else "")[:200],
-                "decision": state.decisions.get(old_id, ""),
-                "note": state.edit_notes.get(old_id, ""),
-            })
+        taken: set[str] = set()
+        moved: dict[str, str] = {}
+        dropped: list[dict] = []
+        for old_id in sorted(decided):
+            said = before.get(old_id)
+            new_id = ""
+            if said is not None:
+                same = [c for c in exact.get(said, []) if c not in taken]
+                # Without the surrounding text, only when it is the only one: two
+                # identical edits in different places must not swap decisions.
+                near = [c for c in loose.get(said[:4], []) if c not in taken]
+                new_id = same[0] if same else (near[0] if len(near) == 1 else "")
+            if new_id:
+                taken.add(new_id)
+                moved[old_id] = new_id
+            else:
+                dropped.append({
+                    "id": old_id,
+                    "check_id": said[1] if said else "",
+                    "before": (said[2] if said else "")[:200],
+                    "after": (said[3] if said else "")[:200],
+                    "decision": state.decisions.get(old_id, ""),
+                    "note": state.edit_notes.get(old_id, ""),
+                })
 
-    state.decisions = {moved[k]: v for k, v in state.decisions.items() if k in moved}
-    state.edit_notes = {moved[k]: v for k, v in state.edit_notes.items() if k in moved}
-    state.edit_texts = {moved[k]: v for k, v in state.edit_texts.items() if k in moved}
-    state.reprepared.append({
-        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "kept": len(moved), "dropped": dropped,
-    })
-    state.reprepared = state.reprepared[-5:]
-    state.save(folder)
-    return {"kept": len(moved), "dropped": dropped}
+        state.decisions = {moved[k]: v for k, v in state.decisions.items() if k in moved}
+        state.edit_notes = {moved[k]: v for k, v in state.edit_notes.items() if k in moved}
+        state.edit_texts = {moved[k]: v for k, v in state.edit_texts.items() if k in moved}
+        state.reprepared.append({
+            "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "kept": len(moved), "dropped": dropped,
+        })
+        state.reprepared = state.reprepared[-5:]
+        state.save(folder)
+        return {"kept": len(moved), "dropped": dropped}
 
 
 def prepare_keeping_work(folder: Path, run, *, desk_id: str | None = None) -> dict:

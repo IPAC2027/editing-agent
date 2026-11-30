@@ -155,8 +155,26 @@ chief is never cleared.
 
 **If the chief frees a paper you have.** Only the chief can take a paper away
 from an editor (**Free** on the managing page). If they do, your desk says so
-the next time it sends, and your copy, with any work not sent yet, stays on
-your computer.
+within seconds (or as soon as it is running again), in a red bar at the top,
+and your copy, with any work not sent yet, stays on your computer.
+
+**If the network drops, the browser closes or the desk stops.** Nothing is lost:
+your papers live in your desk's own folder on your computer.
+
+- *The network drops* (or the chief's computer is off): a yellow bar says *The
+  chief editor's desk is not answering*. Keep working; your changes are saved
+  on your computer, the bar lists what is waiting to be sent, and it is sent by
+  itself as soon as the chief's desk answers again.
+- *You closed the browser tab*: double-click the launcher again (or run the
+  same command). It finds the desk still running and opens it on the paper and
+  tab you were on.
+- *The desk itself stopped* (its window was closed, or the computer
+  restarted): the page says *This desk has stopped*. Start it again the same
+  way. It reopens your copies, sends any work not sent yet, checks with the
+  chief's desk which papers are still yours, and opens the paper and tab you
+  were on. The page that was already open reconnects by itself.
+- *A paper is yours but its copy is gone from this computer*: the chief's list
+  shows **Download your copy** next to it.
 
 **You never need to open Indico.** The chief's desk keeps it in step: when
 you take a paper, it assigns you in Indico; when you give a paper back
@@ -172,6 +190,16 @@ folder stops and says how to join instead.
 page: Indico, downloading and preparing papers, the sync, the editors' door,
 who is editing what, and **Free** to take a paper back from an editor. It does
 not edit papers.
+
+**A desk that stopped answering.** Every editor's desk tells the chief's desk
+it is there every 15 seconds while it runs. A paper held by a desk not heard
+from for a minute shows in red as *desk disconnected, last heard …* (and *set
+aside for the author* when it was), and a note above the table lists them; the
+**Editors on the network** list marks each desk *connected* or *disconnected*
+with the papers it has. A disconnected desk usually comes back: its work so far
+is on your desk, anything not sent is on the editor's computer and arrives when
+they start their desk again. **Free** the paper only if they are not coming back
+to it.
 
 **Who has each paper.** The managing page's **Taken by** column shows both ways
 of taking a paper: *on this desk* (an editor took it here), *took it in Indico,
@@ -375,13 +403,45 @@ there offers to reorder it.
 
 ### 3. The paper
 
-Laid out like an online LaTeX editor: **the source on the left, and on the right
-the list of changes to review, or the PDF**.
+Laid out like an online LaTeX editor: **the files on the left, the source in the
+middle, and on the right the list of changes to review, or the PDF**.
+
+The file tree has two folders:
+
+- **Editing version — working folder** (`Editing_Files/`, beside the author's
+  `Source_Files/`). This is where the work is: the paper as it stands, with
+  every correction that stands, your decisions and wording, the references
+  you rewrote, and the lines you changed, in whichever file they are. It is one
+  LaTeX project (the contents of `Source_Files/`, `Supporting_files_for_papers/`
+  and `BibTeX_file_only_for_LaTeX_papers/` side by side), the PDF is compiled
+  from it, and when you finish it is the final version. A dot (●) marks a file
+  that differs from what the author sent. The paper's main .tex opens with its
+  suggestions; any other text file (an `\input` file, the .bib, a macro file)
+  opens line by line, and you change a line just as in the main file.
+  Pictures and PDFs are shown as they are.
+- **As submitted — read only**: every file exactly as the author sent it, to
+  compare with. Nothing here is ever changed.
+
+The desk writes the editing version itself, each time the paper is shown, from
+the author's files and your review; do not edit those files with another
+program, the desk would write over them. The editing version does not travel
+between desks: an editor's desk sends back only the review, and the chief's
+desk writes its own editing version from it. **Files** hides or shows the tree.
+
+The source is in colour, as in a LaTeX editor: commands in blue (sectioning,
+\title, \author, \begin/\end in bold purple), environment names in orange,
+citation, label and file keys in red-brown, maths in teal, comments in green
+italics. The LaTeX of each \bibitem or .bib entry on the References tab is
+coloured the same way.
 
 In the source every change is where it is:
 
 - <del>red, struck through</del> followed by **green** — a suggestion still to
-  decide. Click it and its card opens on the right.
+  decide. Click it and its card opens on the right. A longer suggestion (a
+  reference rewritten in the layout, say) is shown word by word: what stays is
+  shown once, in the source's colours, and only the words that change are red
+  or green. A tie that replaces a space shows as a green ~. Reference
+  suggestions are decided on the References tab: clicking one takes you there.
 - green, underlined — a correction that stands (made by the tool, or accepted).
   Hover to see what it was.
 - orange — your own text.
@@ -390,9 +450,9 @@ In the source every change is where it is:
 - **Click any other text to edit its line.** Type your version and press
   *Save this line* (or <kbd>Enter</kbd>; <kbd>Esc</kbd> cancels). A line you
   changed has *Undo my change to this line*.
-- The buttons jump to the **Title**, **Authors**, **Abstract**, **Body** or
-  **References**; *Go to a section…* to any section. **Only changed lines**
-  hides the rest; the search box finds a word.
+- *Go to…* jumps to the **Title**, **Authors**, **Abstract**, **Body** or
+  **References**, or to any section. **Only changed lines** hides the rest;
+  the search box finds a word.
 
 The **Review** panel on the right:
 
@@ -409,7 +469,8 @@ The **Review** panel on the right:
   go into the letter unless you tick them off), *for you to check*, and *for
   the record* (what the tool did, and checks that could not run — **NOT
   CHECKED** is a statement about the tool, never about the paper).
-- **Lines you changed**, each with *undo this change*.
+- **Lines you changed**, in any file, each with *undo this change* and *show in
+  source* (which opens the file it is in).
 
 | Key | Does |
 |---|---|
@@ -427,8 +488,45 @@ from your decisions, your wording and your lines (a few seconds); the list
 above the PDF also offers the version with only the automatic corrections and
 the author's own PDF, for comparison.
 
+**What the tool suggests in the body.** Each is a card to decide, never applied
+on its own. Before they were built, each was tried on the 177 LaTeX papers of
+NAPAC2025 and HIAT2025, against what the editors did:
+
+| Suggestion | Editors made the same change |
+|---|---|
+| "Figure~\ref" in the middle of a sentence becomes "Fig.~\ref" | 4 times in 5 |
+| A subsection heading in Title Case ("Space-Charge Effects") | nearly always |
+| A full stop at the end of a figure caption | 9 times in 10 |
+| A table caption moved above its table (with its label) | every time |
+| `\hline` rules replaced by booktabs (`\toprule`, `\midrule`, `\bottomrule`), vertical lines removed | NAPAC yes, HIAT no: your call |
+| `\eqref{…}` alone becomes "Eq.~\eqref{…}" ("Equation" to start a sentence) | every time |
+| A doubled word ("the the") or a missing space after a full stop | mostly missed by the editors |
+
+A table that needs both a moved caption and booktabs rules gets one card
+doing both: change its wording with **Modify…** if you want only one. Under
+*Problems* the tool also reports a figure or table **the text never refers to**
+(it goes to the author), figure files **not named after the paper**
+(`MOP001_f1.png`), and the paper's tables ruled with `\hline`.
+
+**Spelling** is checked only when the desk runs with the local model (the grey
+*model:* label). A word list finds the words it does not know, which are
+mostly names and terms, and the model judges each: only a word it calls
+misspelled, with a correction two letters away or less, becomes a *Spelling*
+card. That adds about a minute to preparing a paper.
+
+**Grammar** is checked when you ask: **Check grammar** at the top of the Review
+panel. The model reads the paper paragraph by paragraph, about half a minute
+each, so a paper takes ten to fifteen minutes; you can go on working, and the
+cards appear when it is done. It may only fix small things: an article, a
+preposition, a word's ending, a misspelling, spacing, capitals. It may never
+touch LaTeX, maths, numbers or names, or add "not". Check each card: about one
+in twelve was wrong when it was tried. The cards stay when the paper is prepared
+again, as long as the author's file has not changed; **Check again** replaces
+them, and keeps your decision on any fix it finds again.
+
 For a **Word** submission the text is edited in Word, so this tab lists the
-changes beside the author's PDF — see *Word submissions* below.
+changes beside the author's PDF, with **Check grammar** at the top as for
+LaTeX — see *Word submissions* below.
 
 ### 4. Editor's panel
 
@@ -448,8 +546,9 @@ changes beside the author's PDF — see *Word submissions* below.
   whole, added to the end of the letter.
 - **Files** — everything the tool wrote, with **Open**: the corrected PDF, the
   author's original PDF, the Word file with tracked changes, the letter once
-  you have finished. Nothing the author sent is ever changed; every file the
-  tool writes sits in a folder called `aiagent_prescreen` next to theirs.
+  you have finished. Nothing the author sent is ever changed: the editing
+  version is in `Editing_Files`, and every other file the tool writes sits in a
+  folder called `aiagent_prescreen`, both next to theirs.
 
 ---
 
@@ -486,6 +585,39 @@ expect. Rejecting in Word restores the author's words letter for letter.
 The change author is written as `JACoW prescreen (RULE)`, so Word's reviewing
 pane groups the changes by rule and you can accept a whole rule at once.
 
+Only the words a correction changes are marked. Everything else in the
+paragraph — links, equations, pictures, cross-references, italics — is left
+exactly as the author had it, so a paragraph with a link or an equation in it
+is corrected like any other. A correction that would have to change an
+equation, a picture or a figure number Word generates itself is not offered;
+the problem stays in the list for you.
+
+**Modify…** works on Word cards too: your wording replaces the words the card
+names, and that is what the reviewed file contains.
+
+What the tool suggests in a Word paper's text, besides the references:
+
+| Suggestion | Editors made the same change (76 Word papers) |
+|---|---|
+| "Figure 3" in the middle of a sentence becomes "Fig. 3" | 40 times in 48 |
+| A full stop at the end of a figure caption | 41 times in 46 |
+| A doubled word ("the the") | 3 times in 3 |
+| A missing space after a full stop | none found |
+| A subsection heading in Title Case, a caption label "Figure 1:", units and citations | as before |
+
+Under *Problems* the tool reports a figure or table **the text never refers
+to**; it goes to the author. Of the 31 found in those papers, the editors had
+the author cite 28.
+
+**Spelling** (with the local model, while the paper is prepared) and
+**grammar** (when you ask) work as for LaTeX papers. The grammar cards are
+kept until the author's Word file changes.
+
+If the reference list was made by **Mendeley or Zotero**, the tool says so:
+the corrections are written into it, but refreshing the citations in Word
+would undo them, so the final file should have its citation fields turned into
+plain text.
+
 ---
 
 ## Questions you might have
@@ -515,17 +647,23 @@ are how a bad rule gets found and switched off.
 
 **There is a grey "model:" label at the top of the page. What is that?**
 Whoever set the tool up has switched on a language model that runs on this
-computer — nothing is sent anywhere. It helps with two things only: deciding
-whether an unusual word in a reference title is a name or an ordinary word, and
-hiding problems it judges to be false alarms (what it hid is listed under *For
-the record*, so you can always see). It is never allowed to supply a fact — a
-DOI, a year, a volume, a page range — and it cannot change anything the tool
-corrects automatically. If the label is absent, the tool is running without it,
-which is the normal setting.
+computer — nothing is sent anywhere. It judges the words the spelling lists do
+not know, checks a paper's grammar when you press **Check grammar**, and hides
+problems it judges to be false alarms (what it hid is listed under *For the
+record*, so you can always see). Whatever it proposes is a card you decide. It
+is never allowed to supply a fact — a DOI, a year, a volume, a page range — and
+it cannot change anything the tool corrects automatically. If the label is
+absent, the tool is running without it: there is then no spelling or grammar
+check, and everything else works as usual.
 
 **Something in the paper is wrong and the tool said nothing.**
 That is expected — it only checks a fixed list of things. Add it under
 *Something you found yourself* on the editor's panel and it goes to the author.
+
+**Something went wrong and the page only said "something went wrong".**
+The details are in a file called `desk.log`; the black window that opened with
+the desk says where it is. Send that file to whoever looks after the tool. It
+stays on your computer and holds no passwords or tokens.
 
 **The tool corrected something automatically and it is wrong.**
 Open *Corrected automatically* in the review panel of *The paper* (or find the

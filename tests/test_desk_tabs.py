@@ -15,7 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from src.desk.paper import Paper, close_paper, compose, compose_bib, view
+from src.desk.finish import close_paper
+from src.desk.paper import Paper, compose, compose_bib
+from src.desk.paper_view import view
 from src.desk.server import DeskHandler, JobRunner
 from src.desk.state import ManualEdit, ReviewState, worklist
 from src.workflow.prescreen import prescreen
