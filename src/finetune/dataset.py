@@ -1,6 +1,6 @@
 """Training examples from pulled conferences: author reference -> editor reference.
 
-Pairs come from the corpus (``indico-pull``): each paper's author revision and
+Pairs come from the corpus (``aiagent download``): each paper's author revision and
 the editors' final revision, references matched by number (Word) or key
 (``\\bibitem``).  Editors make mistakes too — a test paper's editor copied another
 reference's arXiv number — and a model learns whatever it is shown, so an

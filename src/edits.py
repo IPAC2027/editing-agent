@@ -317,39 +317,6 @@ def sha256(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Decision files
-# ---------------------------------------------------------------------------
-
-class Decisions(BaseModel):
-    """An editor's accept/reject choices, as written by ``review.html``."""
-
-    paper_id: str = ""
-    source_sha256: str = ""
-    decisions: dict[str, str] = Field(default_factory=dict)
-
-    def accepted(self, editset: EditSet) -> list[str]:
-        """AUTO edits still standing, plus every SUGGEST edit explicitly accepted.
-
-        An AUTO edit is in unless the editor marked it ``reverted``: the tier
-        means "not asked", not "not allowed to say no".
-        """
-        ids = [e.id for e in editset.auto if self.decisions.get(e.id) != "reverted"]
-        ids += [
-            e.id for e in editset.suggested
-            if self.decisions.get(e.id) == "accepted"
-        ]
-        return ids
-
-    @classmethod
-    def read(cls, path: Path) -> "Decisions":
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        # Tolerate the shape the browser panel downloads.
-        if "decisions" not in raw and isinstance(raw, dict):
-            raw = {"decisions": raw}
-        return cls.model_validate(raw)
-
-
-# ---------------------------------------------------------------------------
 # Helpers for edit generators
 # ---------------------------------------------------------------------------
 

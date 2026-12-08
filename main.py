@@ -1,34 +1,27 @@
 """JACoW conference-paper pre-screening agent — command line.
 
-Two modes (see ``run`` at the end of this file):
+Three modes (see the front door at the end of this file):
 
-    aiagent [FOLDER]                       editor: open the review desk
-    aiagent --manage [FOLDER] [--event N]  chief editor: the managing page lists
-                                           the conference in Indico, downloads
-                                           and prepares its papers
+    aiagent serve [FOLDER] [--event N]   production, the chief editor's computer:
+                                         the managing page (Indico, download,
+                                         preparing) and the editors' door
+    aiagent join ADDRESS --code CODE     production, each editor's computer
+    aiagent                              the desk this computer joined (launchers)
+
+    aiagent study CONFERENCE             a finished conference, to improve the tool:
+                                         local only, never writes to the download
+
+    aiagent download FOLDER --event N    a conference from Indico, for study and
+                                         training material (reads only)
 
 Everything else is ``aiagent tools <command>`` (old names still work):
 
-    desk           open the review desk in a browser (for editors)
-    prescreen      screen one submission folder
-    prescreen-all  screen every submission under a directory
-    apply          apply the edits an editor accepted
-    review         open review.html for a screened folder
-    rules          inspect the versioned JACoW rule pack
-
-Two audiences, two front doors.
-
-Editors use one command and never see another:
-
-    aiagent desk <folder-of-submissions>
-
-which prepares each paper on demand and opens a browser page where they accept
-or reject each change, add problems the agent missed, note why, and close the
-paper.  Everything else here is for the people maintaining the tool:
-
-    aiagent prescreen <folder>     # safe changes applied, decisions prepared
-    aiagent review <folder>        # list the decisions on the terminal
-    aiagent apply <folder> --decisions review_decisions.json
+    prescreen       screen one submission folder
+    prescreen-all   screen every submission under a directory
+    rules           inspect the versioned JACoW rule pack
+    indico          list a conference's papers in Indico (reads only)
+    corpus, corpus-diff, corpus-score   measure the tool against the editors
+    finetune-data, finetune-eval        the reference model's training data
 """
 
 from __future__ import annotations
@@ -120,47 +113,6 @@ def _one_line(paper) -> None:
 
 
 # ---------------------------------------------------------------------------
-# desk — the editor's front door
-# ---------------------------------------------------------------------------
-
-@app.command()
-def desk(
-    submissions: Path = typer.Argument(
-        Path("."), help="Folder holding the submissions (or one submission folder)."),
-    port: int = typer.Option(8765, "--port", help="Port to serve on."),
-    open_browser: bool = typer.Option(True, "--open/--no-open",
-                                      help="Open a browser automatically."),
-    compile_pdf: bool = typer.Option(True, "--compile/--no-compile",
-                                     help="Build a PDF when preparing a paper."),
-    llm: bool = typer.Option(None, "--llm/--no-llm", help="Use a local model where one is sanctioned (default: LLM_ENABLED in .env)."),
-    model: str = typer.Option(None, envvar="LLM_MODEL", help="Model name."),
-    base_url: str = typer.Option(None, envvar="LLM_BASE_URL", help="Model base URL."),
-) -> None:
-    """Open the review desk in a browser.
-
-    This is the only command an editor needs.  It serves a page on this
-    computer only — nothing is uploaded, nothing is installed, and the
-    submissions are never modified.
-    """
-    from src.desk import me as me_module
-    from src.desk.server import serve
-
-    llm = _configure_llm(llm, model, base_url)
-
-    root = submissions.expanduser().resolve()
-    if not root.is_dir():
-        console.print(f"[red]Not a folder:[/red] {root}")
-        raise typer.Exit(1)
-
-    # Remember the build preference so the page does not have to ask. It is
-    # kept with this editor's settings, not in the paper folder: whether PDFs
-    # can be built depends on this computer having TeX.
-    me_module.update_settings(compile=compile_pdf)
-
-    serve(root, port=port, open_browser=open_browser, llm=llm)
-
-
-# ---------------------------------------------------------------------------
 # indico — the editor's own credential against the editing API
 # ---------------------------------------------------------------------------
 
@@ -235,12 +187,15 @@ def indico_pull(
     dry_run: bool = typer.Option(False, "--dry-run",
                                  help="Say what would be fetched and how big it is."),
 ) -> None:
-    """Download a conference from Indico for study. Reads only; writes nothing.
+    """The old name of 'aiagent download'."""
+    _download(destination, url=url, event=event, editable_type=editable_type, which=which,
+              only=only, refresh=refresh, dry_run=dry_run)
 
-    Fetches the author's first revision and the current one for every paper, with
-    a manifest carrying the editors' tags — the labels for what changed between
-    them.  The client refuses any request that is not a GET.
-    """
+
+def _download(destination: Path, *, url: str, event: int, editable_type: str = "paper",
+              which: str = "first-last", only: str = "", refresh: bool = False,
+              dry_run: bool = False) -> None:
+    """Download a conference from Indico (reads only; see 'aiagent download')."""
     from src.indico_client.client import IndicoClient, IndicoError, load_token
     from src.indico_client.pull import build_plan, _human, pull
 
@@ -300,6 +255,7 @@ def indico_pull(
                   "manifest.json with the editors' tags. File names Windows cannot "
                   "store (e.g. with '*') are saved with '_' instead; manifest.json "
                   "keeps the original name.[/dim]")
+    console.print(f"Next: [bold]aiagent study {destination}[/bold]")
 
 
 @app.command()
@@ -371,9 +327,10 @@ def corpus_diff(
 ) -> None:
     """Extract what the editors actually changed, paper by paper.
 
-    Writes one json per paper into ``<folder>/_diffs`` and prints the
-    corrections that recur most often across the conference — which is where
-    candidate new checks come from.
+    Writes one json per paper into ``_diffs`` in the conference's study
+    workspace (``<folder>.study``; the download itself is never written) and
+    prints the corrections that recur most often across the conference — which
+    is where candidate new checks come from.
     """
     from collections import Counter
 
@@ -395,7 +352,7 @@ def corpus_diff(
         raise typer.Exit(1)
 
     diffs = [diff_paper(p) for p in papers]
-    out = write(diffs, folder / "_diffs")
+    out = write(diffs, _study_workspace(folder) / "_diffs")
 
     total = sum(len(d.hunks) for d in diffs)
     small = sum(len(d.small) for d in diffs)
@@ -443,8 +400,9 @@ def corpus_score(
 ) -> None:
     """Score the agent's proposals against what the editors actually did.
 
-    Screens every author revision in the corpus and looks for each proposed
-    edit in the editors' real diff.  Reports confirmed, contradicted and
+    Prepares every author revision again — in the conference's study workspace
+    (``<folder>.study``), never in the download — and looks for each proposed
+    edit in the editors' real diff. Reports confirmed, contradicted and
     unconfirmed per check — and unconfirmed is not evidence of error.
     """
     from rich.markup import escape
@@ -462,7 +420,7 @@ def corpus_score(
     from src.corpus.zones import STRICTNESS
 
     try:
-        data = load(folder)
+        data = load(_study_workspace(folder))
     except FileNotFoundError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(1)
@@ -570,6 +528,18 @@ def corpus_score(
 # prescreen
 # ---------------------------------------------------------------------------
 
+def _study_workspace(folder: Path) -> Path:
+    """The study workspace of a downloaded conference (or *folder*, if it is one)."""
+    from src.corpus import workspace as workspace_module
+
+    try:
+        conference, _ = workspace_module.resolve(folder)
+        return workspace_module.ensure(conference).workspace
+    except workspace_module.NotAConference as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1)
+
+
 @app.command()
 def prescreen(
     paper_folder: Path = typer.Argument(..., help="Path to one submission folder."),
@@ -580,7 +550,7 @@ def prescreen(
                              help="Write a git history with one commit per edit."),
     model: str = typer.Option(None, envvar="LLM_MODEL", help="Model name."),
     base_url: str = typer.Option(None, envvar="LLM_BASE_URL", help="Model base URL."),
-    open_browser: bool = typer.Option(False, "--open", help="Open review.html when done."),
+    open_browser: bool = typer.Option(False, "--open", help="Open the report when done."),
 ) -> None:
     """Pre-screen a single submission folder."""
     llm = _configure_llm(llm, model, base_url)
@@ -621,21 +591,14 @@ def prescreen(
     console.print(table)
 
     console.print(f"\nOutputs in [cyan]{out_dir}[/cyan]")
-    console.print(f"  [bold]review.html[/bold]        {pending} accept/reject decision(s)")
     console.print(f"  [bold]{paper.paper_id}_edited.tex[/bold]  the {auto} automatic change(s), already applied")
     console.print("  [bold]edits/[/bold]             one applicable patch per edit")
     if (out_dir / "history").exists():
         console.print("  [bold]history/[/bold]           git repo, one commit per edit")
     console.print("  [bold]report.md[/bold]          findings, and which checks did not run")
 
-    if pending:
-        console.print(
-            f"\nNext: [bold]aiagent review {paper_folder}[/bold] then "
-            f"[bold]aiagent apply {paper_folder} --decisions review_decisions.json[/bold]"
-        )
-
     if open_browser:
-        _open(out_dir / "review.html")
+        _open(out_dir / "report.md")
 
 
 def _report_word(paper, out_dir: Path, open_browser: bool) -> None:
@@ -779,118 +742,6 @@ def _prepare(folders: list[Path], *, llm: bool, compile_pdf: bool, git: bool = T
 
 
 # ---------------------------------------------------------------------------
-# apply
-# ---------------------------------------------------------------------------
-
-@app.command()
-def apply(
-    paper_folder: Path = typer.Argument(..., help="A folder that has been pre-screened."),
-    accept: str = typer.Option("", "--accept", help="Comma-separated edit ids to accept."),
-    reject: str = typer.Option("", "--reject", help="Comma-separated edit ids to reject."),
-    decisions: Path = typer.Option(None, "--decisions",
-                                   help="review_decisions.json saved from review.html."),
-    in_place: bool = typer.Option(False, "--in-place",
-                                  help="Overwrite the author's .tex instead of writing a copy."),
-    compile_pdf: bool = typer.Option(True, "--compile/--no-compile"),
-) -> None:
-    """Apply the edits an editor accepted.
-
-    With no options this applies the AUTO tier only. ``--accept`` adds specific
-    edits, ``--reject`` removes them, and ``--decisions`` reads the file
-    ``review.html`` saves. Every edit is verified against the current source
-    before anything is written, so a source the author has revised in the
-    meantime produces a conflict rather than a scrambled file.
-    """
-    from src.edits import EditConflict
-    from src.workflow.prescreen import apply_decisions
-
-    def _ids(raw: str) -> list[str]:
-        return [part.strip().upper() for part in raw.split(",") if part.strip()]
-
-    try:
-        target, applied, unknown = apply_decisions(
-            paper_folder,
-            accept=_ids(accept),
-            reject=_ids(reject),
-            decisions_path=decisions,
-            write_to_source=in_place,
-            compile=compile_pdf,
-        )
-    except EditConflict as exc:
-        console.print(f"[red]Conflict:[/red] {exc}")
-        console.print("Re-run [bold]prescreen[/bold] on this folder to recompute the edits.")
-        raise typer.Exit(2)
-    except FileNotFoundError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise typer.Exit(1)
-
-    if unknown:
-        console.print(f"[yellow]Ignored unknown edit id(s):[/yellow] {', '.join(unknown)}")
-
-    console.print(
-        f"[green]Applied {len(applied)} edit(s)[/green] → [cyan]{target}[/cyan]"
-    )
-    if applied:
-        console.print("  " + ", ".join(applied))
-    if in_place:
-        console.print(
-            "[yellow]The author's source was overwritten.[/yellow] "
-            "The original is the first commit in aiagent_prescreen/history/."
-        )
-
-
-# ---------------------------------------------------------------------------
-# review
-# ---------------------------------------------------------------------------
-
-@app.command()
-def review(
-    paper_folder: Path = typer.Argument(..., help="A folder that has been pre-screened."),
-    show: bool = typer.Option(False, "--show", help="Print the decisions to the terminal."),
-) -> None:
-    """Open (or print) the accept/reject review for a screened folder."""
-    out_dir = paper_folder / "aiagent_prescreen"
-    review_path = out_dir / "review.html"
-    if not review_path.exists():
-        console.print(f"[red]No review at {review_path}.[/red] Run 'prescreen' first.")
-        raise typer.Exit(1)
-
-    if show:
-        from src.edits import EditSet
-
-        from src.autofix.structural import StructuralPlan
-
-        editset = EditSet.read(out_dir / "edits.json")
-        structural_path = out_dir / "structural.json"
-        plan = StructuralPlan.read(structural_path) if structural_path.exists() else None
-        table = Table(title=f"{paper_folder.name} — edits", title_justify="left")
-        table.add_column("Id")
-        table.add_column("Tier")
-        table.add_column("Check")
-        table.add_column("Line", justify="right")
-        table.add_column("Change")
-        for edit in editset.edits:
-            table.add_row(
-                edit.id,
-                ("[cyan]auto[/cyan]" if edit.tier.value == "auto"
-                 else "[yellow]decide[/yellow]"),
-                edit.check_id,
-                str(edit.line),
-                edit.short(58),
-            )
-        for decision in (plan.decisions if plan else []):
-            table.add_row(
-                decision.id, "[yellow]decide[/yellow]", decision.check_id, "—",
-                decision.message[:58],
-            )
-        console.print(table)
-        return
-
-    _open(review_path)
-    console.print(f"Opened [cyan]{review_path}[/cyan]")
-
-
-# ---------------------------------------------------------------------------
 # rules
 # ---------------------------------------------------------------------------
 
@@ -916,18 +767,6 @@ def rules(
     console.print(agent_context(
         query, categories=categories, applies_to=source_format, version=version,
     ))
-
-
-@app.command()
-def report(
-    paper_folder: Path = typer.Argument(..., help="A folder that has been pre-screened."),
-) -> None:
-    """Print report.md from an existing prescreen run."""
-    path = paper_folder / "aiagent_prescreen" / "report.md"
-    if not path.exists():
-        console.print(f"[red]No report at {path}.[/red] Run 'prescreen' first.")
-        raise typer.Exit(1)
-    console.print(path.read_text(encoding="utf-8"))
 
 
 def _open(path: Path) -> None:
@@ -971,25 +810,25 @@ def finetune_eval(
 
 
 # ---------------------------------------------------------------------------
-# The front door: two modes
+# The front door: three modes
 # ---------------------------------------------------------------------------
 #
-#     aiagent [FOLDER]                      editor: open the desk
-#     aiagent --manage [FOLDER] [--event N] chief editor: the managing page lists
-#                                           the conference in Indico, downloads
-#                                           and prepares its papers
-#     aiagent tools <command> ...          everything above, for maintainers
-#
-# The maintainers' commands still answer to their old names too
-# (``aiagent desk``, ``aiagent prescreen-all`` …), so scripts keep working.
+#     aiagent serve [FOLDER] [--event N]    production, the chief editor's computer:
+#                                           the managing page and the editors' door
+#     aiagent join ADDRESS --code CODE      production, each editor's computer
+#     aiagent                               the desk this computer joined (launchers)
+#     aiagent study CONFERENCE              a finished conference, to improve the tool
+#     aiagent download FOLDER --event N     a conference from Indico, for study
+#     aiagent tools <command> ...           maintainers
 
 PAPERS_SETTING = "papers"
 
-start = typer.Typer(add_completion=False)
+start = typer.Typer(add_completion=False, no_args_is_help=False,
+                    help="The JACoW review desk.")
 
 
-def _papers_folder(given: Path | None, otherwise: Path | None = None) -> Path:
-    """The folder named, else the one this computer used last, else *otherwise*, else here."""
+def _papers_folder(given: Path | None) -> Path:
+    """The folder named, else the one this computer used last, else here."""
     from src.desk import me as me_module
 
     if given is not None:
@@ -997,55 +836,60 @@ def _papers_folder(given: Path | None, otherwise: Path | None = None) -> Path:
     remembered = me_module.load_settings().get(PAPERS_SETTING)
     if remembered and Path(remembered).is_dir():
         return Path(remembered)
-    if otherwise is not None:
-        otherwise = otherwise.expanduser().resolve()
-        otherwise.mkdir(parents=True, exist_ok=True)
-        return otherwise
     return Path(".").resolve()
 
 
+@start.callback(invoke_without_command=True)
+def default(ctx: typer.Context) -> None:
+    """With nothing after it: the editor's desk this computer joined.
+
+    This is what the launchers run. A computer that has not joined a chief
+    editor's desk yet is asked for the address and join code once.
+    """
+    if ctx.invoked_subcommand is not None:
+        return
+    from src.desk import me as me_module
+    from src.desk import remote
+
+    settings = _editors_own_settings(me_module.load_settings(), joining=False, folder=None)
+    address = settings.get(remote.URL_SETTING)
+    code = None
+    if not address:
+        if not sys.stdin.isatty():
+            console.print(
+                "This computer has not joined a chief editor's desk yet.\n"
+                "  Editor:        aiagent join ADDRESS --code CODE  (as the chief's page shows them)\n"
+                "  Chief editor:  aiagent serve [FOLDER] --event N\n"
+                "  Study:         aiagent study CONFERENCE_FOLDER")
+            raise typer.Exit(1)
+        console.print("\n  This computer has not joined a chief editor's desk yet.\n"
+                      "  The chief editor's page shows the address and the join code.\n")
+        address = typer.prompt("  Address of the chief editor's desk").strip()
+        code = typer.prompt("  Join code").strip()
+        settings = _editors_own_settings(me_module.load_settings(), joining=True, folder=None)
+    _run_joined(None, address, code, settings, port=8765, open_browser=True,
+                llm=_configure_llm(None, None, None),
+                compile_pdf=bool(settings.get("compile", True)))
+
+
 @start.command()
-def run(
+def serve(
     folder: Path = typer.Argument(
         None, show_default=False,
-        help="The papers folder, for the chief editor or an editor working alone. "
-             "Default: the one this computer used last. An editor joined to the "
-             "chief's desk needs none."),
-    manage: bool = typer.Option(
-        False, "--manage",
-        help="The chief editor's managing page: the conference in Indico, "
-             "downloading and preparing its papers, and the editors' door."),
-    manage_old_name: bool = typer.Option(False, "--chief", hidden=True,
-                                         help="The old name of --manage."),
+        help="The conference's papers folder. Default: the one this computer used last."),
     event: int = typer.Option(
         None, "--event",
-        help="With --manage: the Indico event id (or choose it on the page). Needed "
-             "only the first time; the folder remembers it."),
+        help="The Indico event id (or choose it on the page). Needed only the first "
+             "time; the folder remembers it."),
     url: str = typer.Option(None, "--url", envvar="INDICO_URL",
-                            help="With --manage: the Indico site. Default: "
-                                 "indico.jacow.org."),
+                            help="The Indico site. Default: indico.jacow.org."),
     share: bool = typer.Option(
         True, "--share/--no-share",
-        help="With --manage: let editors' desks on the network take papers "
-             "(--no-share: only your own editing desk, on this computer)."),
+        help="Let editors' desks on the network take papers (--no-share: only your own "
+             "editing desk, on this computer)."),
     pool_port: int = typer.Option(8770, "--pool-port",
-                                  help="With --manage: the port editors' desks "
-                                       "connect to."),
-    join: str = typer.Option(
-        None, "--join",
-        help="Editor: the chief editor's desk to work from, e.g. 192.168.1.20 (as "
-             "the chief's page shows it). Remembered for next time."),
-    code: str = typer.Option(None, "--code",
-                             help="Editor: the join code the chief's page shows."),
-    with_chief: bool = typer.Option(
-        False, "--with-chief", hidden=True,
-        help="The chief's own editing desk, started by the managing page: it closes "
-             "when the managing desk does."),
-    alone_in: Path = typer.Option(
-        None, "--alone-in", hidden=True,
-        help="Launchers: the folder to work on alone when this computer has "
-             "neither joined a chief editor's desk nor used a folder before."),
-    port: int = typer.Option(8765, "--port", help="Port to serve on."),
+                                  help="The port editors' desks connect to."),
+    port: int = typer.Option(8765, "--port", help="Port to serve the page on."),
     open_browser: bool = typer.Option(True, "--open/--no-open",
                                       help="Open a browser automatically."),
     compile_pdf: bool = typer.Option(True, "--compile/--no-compile",
@@ -1056,81 +900,170 @@ def run(
     model: str = typer.Option(None, envvar="LLM_MODEL", help="Model name."),
     base_url: str = typer.Option(None, envvar="LLM_BASE_URL", help="Model base URL."),
 ) -> None:
-    """Open the JACoW review desk.
+    """Production, on the chief editor's computer: the managing page.
 
-    Chief editor: add --manage (and --event, or choose the event on the page):
-    a managing page that lists the conference's papers in Indico, downloads
-    and prepares them, and lets editors' desks on the network take them
-    (--no-share: only your own). Papers are not edited there: its Edit papers
-    button opens your own editor's desk, joined to it like everyone else's.
-
-    Editors: --join ADDRESS --code CODE, as the chief's page shows them, and no
-    folder. The desk keeps its own copies of the papers you take, sends your
-    work back to the chief's desk as you go, and clears a copy once it is
-    given back. After the first time, plain 'aiagent' opens the same desk.
-    Given a FOLDER instead, the desk works on it alone.
-
-    Maintainers' commands: aiagent tools --help
+    Lists the conference's papers in Indico, downloads and prepares them, and
+    opens a door for editors' desks on the network (their join code is on the
+    page). Papers are not edited on the managing page: Edit papers opens the
+    chief's own editor's desk, joined to it like everyone else's.
     """
     from src.desk import me as me_module
-    from src.desk.server import serve
+    from src.desk import pool as pool_module
+    from src.desk.chief import Event
+    from src.desk.editing import EditingDesk
+    from src.desk.indico_sync import IndicoSync
+    from src.desk.server import serve as serve_desk
 
-    chief = manage or manage_old_name
-    settings = me_module.load_settings()
-    if chief and join:
-        console.print("[red]--manage and --join are two different desks: use one.[/red]")
-        raise typer.Exit(1)
-    if not chief:
-        settings = _editors_own_settings(settings, joining=bool(join), folder=folder)
-    if join or (not chief and folder is None and settings.get("pool_url")):
-        _run_joined(folder, join, code, settings, port=port, open_browser=open_browser,
-                    llm=_configure_llm(llm, model, base_url), compile_pdf=compile_pdf,
-                    with_chief=with_chief)
-        return
-
-    root = _papers_folder(folder, None if chief else alone_in)
-    if chief:
-        root.mkdir(parents=True, exist_ok=True)
-    if not root.is_dir():
-        console.print(f"[red]Not a folder:[/red] {root}")
-        raise typer.Exit(1)
-    _refuse_a_shared_folder(root, chief=chief)
+    root = _papers_folder(folder)
+    root.mkdir(parents=True, exist_ok=True)
+    _refuse_a_study_folder(root)
+    _refuse_a_shared_folder(root, chief=True)
     llm_choice = llm
     llm = _configure_llm(llm, model, base_url)
-
-    event_for_chief = None
-    sharing = None
-    if chief:
-        from src.desk.chief import Event
-
-        try:
-            event_for_chief = Event.for_folder(root, url=url, event_id=event)
-        except ValueError as exc:
-            console.print(f"[red]{exc}[/red]")
-            raise typer.Exit(1)
-        from src.desk.indico_sync import IndicoSync
-
-        sync = IndicoSync(root, event_for_chief)
-        from src.desk import pool as pool_module
-        from src.desk.editing import EditingDesk
-
-        # The door is always open: the chief edits through it too, on an
-        # editor's desk of their own. --no-share keeps it to this computer.
-        sharing = pool_module.Pool(root, code=pool_module.join_code(), port=pool_port,
-                                   sync=sync, local_only=not share)
-        passed_on = ["--compile" if compile_pdf else "--no-compile"]
-        if llm_choice is not None:
-            passed_on.append("--llm" if llm_choice else "--no-llm")
-        editing = EditingDesk(
-            sharing, command=[sys.executable, str(Path(__file__).resolve())],
-            home=me_module.settings_dir() / me_module.EDITOR_HOME, extra_args=passed_on)
-    else:
-        sync = editing = None
-
+    try:
+        event_for_chief = Event.for_folder(root, url=url, event_id=event)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1)
+    sync = IndicoSync(root, event_for_chief)
+    # The door is always open: the chief edits through it too, on an editor's
+    # desk of their own. --no-share keeps it to this computer.
+    sharing = pool_module.Pool(root, code=pool_module.join_code(), port=pool_port,
+                               sync=sync, local_only=not share)
+    passed_on = ["--compile" if compile_pdf else "--no-compile"]
+    if llm_choice is not None:
+        passed_on.append("--llm" if llm_choice else "--no-llm")
+    editing = EditingDesk(
+        sharing, command=[sys.executable, str(Path(__file__).resolve())],
+        home=me_module.settings_dir() / me_module.EDITOR_HOME, extra_args=passed_on)
     me_module.update_settings(None, compile=compile_pdf, **{PAPERS_SETTING: str(root)})
-    serve(root, port=port, open_browser=open_browser, llm=llm, chief=event_for_chief,
-          sharing=sharing, sync=sync, editing=editing,
-          door_host="0.0.0.0" if share else "127.0.0.1")
+    serve_desk(root, port=port, open_browser=open_browser, llm=llm, chief=event_for_chief,
+               sharing=sharing, sync=sync, editing=editing,
+               door_host="0.0.0.0" if share else "127.0.0.1")
+
+
+@start.command()
+def join(
+    address: str = typer.Argument(
+        None, show_default=False,
+        help="The chief editor's desk, e.g. 192.168.1.20 (as the chief's page shows it). "
+             "Default: the one this computer joined."),
+    code: str = typer.Option(None, "--code", help="The join code the chief's page shows."),
+    port: int = typer.Option(8765, "--port", help="Port to serve the page on."),
+    open_browser: bool = typer.Option(True, "--open/--no-open",
+                                      help="Open a browser automatically."),
+    compile_pdf: bool = typer.Option(True, "--compile/--no-compile",
+                                     help="Build a PDF when compiling a paper."),
+    llm: bool = typer.Option(None, "--llm/--no-llm",
+                             help="Use a local model where one is sanctioned "
+                                  "(default: LLM_ENABLED in .env)."),
+    model: str = typer.Option(None, envvar="LLM_MODEL", help="Model name."),
+    base_url: str = typer.Option(None, envvar="LLM_BASE_URL", help="Model base URL."),
+    with_chief: bool = typer.Option(
+        False, "--with-chief", hidden=True,
+        help="The chief's own editing desk, started by the managing page: it closes "
+             "when the managing desk does."),
+) -> None:
+    """Production, on an editor's computer: work from the chief editor's desk.
+
+    The desk keeps its own copies of the papers you take, sends your work back
+    to the chief's desk as you go, and clears a copy once it is given back.
+    After the first time, plain 'aiagent' (or the launcher) opens it again.
+    """
+    from src.desk import me as me_module
+
+    settings = _editors_own_settings(me_module.load_settings(), joining=True, folder=None)
+    _run_joined(None, address, code, settings, port=port, open_browser=open_browser,
+                llm=_configure_llm(llm, model, base_url), compile_pdf=compile_pdf,
+                with_chief=with_chief)
+
+
+@start.command()
+def study(
+    conference: Path = typer.Argument(
+        ..., help="A conference downloaded with 'aiagent download' (or its .study workspace)."),
+    port: int = typer.Option(8765, "--port", help="Port to serve the page on."),
+    open_browser: bool = typer.Option(True, "--open/--no-open",
+                                      help="Open a browser automatically."),
+    compile_pdf: bool = typer.Option(True, "--compile/--no-compile",
+                                     help="Build a PDF when preparing a paper."),
+    llm: bool = typer.Option(None, "--llm/--no-llm",
+                             help="Use a local model where one is sanctioned "
+                                  "(default: LLM_ENABLED in .env)."),
+    model: str = typer.Option(None, envvar="LLM_MODEL", help="Model name."),
+    base_url: str = typer.Option(None, envvar="LLM_BASE_URL", help="Model base URL."),
+) -> None:
+    """Study a finished conference, to improve the tool. Local only.
+
+    Every paper as its author sent it, prepared by the tool, beside what the
+    editors made of it, and the measurement over the conference. The download
+    is never written: the work goes in CONFERENCE.study beside it (files cloned,
+    so it takes almost no space where the disk allows it).
+    """
+    from src.corpus import workspace as workspace_module
+    from src.desk import me as me_module
+    from src.desk.server import serve as serve_desk
+    from src.desk.study import Study
+
+    try:
+        found, _ = workspace_module.resolve(conference)
+
+        def shown(done: int, total: int, paper: str) -> None:
+            if done == 1 or done % 100 == 0 or done == total:
+                console.print(f"[dim]  workspace {done}/{total}[/dim]")
+
+        report = workspace_module.ensure(found, progress=shown)
+    except workspace_module.NotAConference as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1)
+    console.print(f"[bold]{report.conference.name}[/bold] → {report.workspace}  "
+                  f"[dim]({report.summary()})[/dim]")
+    if report.moved:
+        console.print(f"[dim]Moved {len(report.moved)} earlier result(s) out of the download "
+                      f"into the workspace.[/dim]")
+    if report.left:
+        console.print(f"[yellow]{len(report.left)} earlier result(s) are in both places; the "
+                      f"workspace's are used, the download's left as they are.[/yellow]")
+    me_module.update_settings(compile=compile_pdf)
+    serve_desk(report.workspace, port=port, open_browser=open_browser,
+               llm=_configure_llm(llm, model, base_url),
+               study=Study(conference=report.conference, workspace=report.workspace))
+
+
+@start.command()
+def download(
+    destination: Path = typer.Argument(..., help="Folder to write the conference into."),
+    url: str = typer.Option("https://indico.jacow.org", "--url", envvar="INDICO_URL"),
+    event: int = typer.Option(..., "--event", envvar="INDICO_EVENT"),
+    editable_type: str = typer.Option("paper", "--type"),
+    which: str = typer.Option("first-last", "--revisions",
+                              help="first-last, latest or all."),
+    only: str = typer.Option("", "--only",
+                             help="Comma-separated paper codes, e.g. MOX01,TUZ02."),
+    refresh: bool = typer.Option(False, "--refresh",
+                                 help="Ask Indico about every paper again, even those "
+                                      "already downloaded."),
+    dry_run: bool = typer.Option(False, "--dry-run",
+                                 help="Say what would be fetched and how big it is."),
+) -> None:
+    """Download a conference from Indico for study and training material.
+
+    Reads only: the client refuses any request that is not a GET. Fetches each
+    paper's first revision (what the author sent) and its current one (what the
+    editors made of it), with a manifest carrying the editors' tags. Run again
+    to resume, or to add what is new. Then: aiagent study FOLDER.
+    """
+    _download(destination, url=url, event=event, editable_type=editable_type, which=which,
+              only=only, refresh=refresh, dry_run=dry_run)
+
+
+def _refuse_a_study_folder(root: Path) -> None:
+    from src.corpus import workspace as workspace_module
+
+    if workspace_module.is_workspace(root):
+        console.print(f"[red]{root} is a study workspace. Open it with: aiagent study "
+                      f"{root}[/red]")
+        raise typer.Exit(1)
 
 
 def _editors_own_settings(settings: dict, *, joining: bool, folder: Path | None) -> dict:
@@ -1181,7 +1114,7 @@ def _refuse_a_shared_folder(root: Path, *, chief: bool) -> None:
             f"[red]{root} is the chief editor's papers folder, and the chief's desk is "
             f"sharing it right now.[/red]\n"
             "An editor never opens it directly. Join the chief's desk instead:\n"
-            f"  aiagent --join 127.0.0.1:{port} --code <the join code on the chief's page>")
+            f"  aiagent join 127.0.0.1:{port} --code <the join code on the chief's page>")
     raise typer.Exit(1)
 
 
@@ -1241,23 +1174,41 @@ def _run_joined(folder: Path | None, join: str | None, code: str | None, setting
           close_with_stdin=with_chief)
 
 
+#: What the old command lines are now called.
+_RENAMED = {
+    "--manage": "aiagent serve [FOLDER] [--event N]",
+    "--chief": "aiagent serve [FOLDER] [--event N]",
+    "--join": "aiagent join ADDRESS --code CODE",
+    "--alone-in": "aiagent  (the desk this computer joined), or aiagent study CONFERENCE",
+}
+
+
 def route(args: list[str]) -> tuple[str, list[str]]:
-    """``("tools", rest)`` for a maintainer's command, else ``("start", args)``."""
+    """``("tools", rest)`` for a maintainer's command, ``("renamed", [new])`` for a
+    command line from before the three modes, else ``("start", args)``."""
     commands = {c.name or c.callback.__name__.replace("_", "-") for c in app.registered_commands}
     if args and args[0] == "tools":
         return "tools", args[1:]
     if args and args[0] in commands:
         return "tools", args
+    if args and args[0] in _RENAMED:
+        return "renamed", [_RENAMED[args[0]]]
+    modes = {c.name or c.callback.__name__ for c in start.registered_commands}
+    if args and not args[0].startswith("-") and args[0] not in modes and Path(args[0]).exists():
+        return "renamed", ["aiagent study CONFERENCE  (a finished conference), or "
+                           "aiagent serve FOLDER  (the chief editor's desk)"]
     return "start", args
 
 
 def main(argv: list[str] | None = None) -> None:
-    """``aiagent``: the two modes, or ``aiagent tools …`` for everything else."""
-    import sys
-
+    """``aiagent``: the three modes, or ``aiagent tools …`` for everything else."""
     where, args = route(list(sys.argv[1:] if argv is None else argv))
     if where == "tools":
         app(args=args, prog_name="aiagent tools")
+    elif where == "renamed":
+        console.print("The desk has three modes now, and this command line is gone. Use:\n"
+                      f"  {args[0]}\n(aiagent --help lists them.)")
+        raise SystemExit(2)
     else:
         start(args=args, prog_name="aiagent")
 

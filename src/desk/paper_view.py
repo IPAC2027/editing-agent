@@ -405,8 +405,8 @@ def _source_view(paper: Paper) -> dict:
 # list, or the body of the paper
 # ---------------------------------------------------------------------------
 
-_TITLE_CHECKS = frozenset({"FMT-TITLE-02", "FMT-AUTH-01", "WORD-TITLE-01", "WORD-AUTH-02",
-                           "WORD-TITLE-03"})
+_TITLE_CHECKS = frozenset({"FMT-TITLE-02", "FMT-AUTH-01", "FMT-AFF-01", "WORD-TITLE-01",
+                           "WORD-AUTH-02", "WORD-TITLE-03"})
 
 
 _REFERENCE_PREFIXES = ("REF-", "DOI-", "CITE-", "BIB-", "PROC-REQ-", "FMT-REF-")
@@ -827,4 +827,12 @@ def _pdf_view(paper: Paper) -> dict:
     for pdf in (sorted(pdf_dir.glob("*.pdf"))[:1] if pdf_dir.is_dir() else []):
         choices.append({"name": f"../PDF/{pdf.name}", "label": "As the author submitted it",
                         "at": ""})
+    if not any(c["name"].startswith("../PDF/") for c in choices):
+        # A paper downloaded from Indico keeps the author's PDF beside the source.
+        sources = paper.folder / "Source_Files"
+        pdfs = sorted(sources.glob("*.pdf")) if sources.is_dir() else []
+        named = [p for p in pdfs if p.stem.upper() == paper.paper_id.upper()]
+        for pdf in (named or pdfs)[:1]:
+            choices.append({"name": f"../Source_Files/{pdf.name}",
+                            "label": "As the author submitted it", "at": ""})
     return {"choices": choices, "can_compile": paper.kind == "latex" and bool(paper.source)}

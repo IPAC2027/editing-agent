@@ -48,6 +48,8 @@ NAPAC2025/
 *2025/
 *2026/
 *2027/
+# Study workspaces beside them (aiagent study; src/corpus/workspace.py)
+*.study/
 
 # Local editor settings, per machine.
 .claude/

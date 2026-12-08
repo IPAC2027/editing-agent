@@ -613,3 +613,18 @@ def test_the_word_grammar_check_runs_in_the_background(word_desk, word_folder: P
     assert paper["grammar"]["shown"] == 1 and paper["grammar"]["job"] is None
     assert any(d["check_id"] == "GRAMMAR-01" and d["modify_after"] == "a frequent tuning task"
                for d in paper["decisions"])
+
+
+def test_an_opendocument_submission_is_not_taken_for_a_word_one(tmp_path):
+    """JACoW no longer has an OpenOffice template. An .odt alone used to be sent down
+    the Word path and fail there ("No Word document found"); now it is not prepared
+    at all, like a PDF alone, and the desk does not list it."""
+    from src.desk.state import submission_folders
+    from src.workflow.prescreen import detect_source_format
+
+    folder = tmp_path / "MOPS30-revision-1_author" / "Source_Files"
+    folder.mkdir(parents=True)
+    (folder / "MOPS30.odt").write_bytes(b"PK")
+    (folder / "MOPS30.pdf").write_bytes(b"%PDF")
+    assert detect_source_format(folder.parent) == "unknown"
+    assert submission_folders(tmp_path) == []

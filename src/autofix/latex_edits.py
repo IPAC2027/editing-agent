@@ -612,38 +612,96 @@ def citation_bracket_edits(source: str, file: str = "") -> list[Edit]:
 # original capitalisation of "et" so an all-caps title is not quietly
 # lower-cased.
 _ETAL_RE = re.compile(
-    r"\b(?P<et>[Ee][Tt]|ET)(?P<mid>\.?[ \t]+|[ \t]*\.[ \t]*)(?P<al>[Aa][Ll]|AL)(?P<dot>\.?)(?![A-Za-z.])"
+    r"\b(?P<et>[Ee][Tt]|ET)(?P<mid>\.?[ \t~]+|[ \t]*\.[ \t]*)(?P<al>[Aa][Ll]|AL)(?P<dot>\.?)(?![A-Za-z.])"
 )
 
 
+#: An italic group opening just before "et al.": ``\emph{``, ``\textit{``, ``{\it ``.
+_ITALIC_OPEN_RE = re.compile(
+    r"(?:\\(?P<cmd>emph|textit|textsl)\s*\{|\{\s*\\(?:it|em|itshape|sl|slshape)(?![A-Za-z])\s*)"
+    r"[ \t]*$")
+#: What may close it: a comma the author put inside the italics, then the brace.
+_ITALIC_CLOSE_RE = re.compile(r"[ \t]*(?P<comma>,)?[ \t]*\}")
+#: The comma between the first author and "et al." ("J.~Butler, et al.").
+_LEAD_COMMA_RE = re.compile(r"(?<=[A-Za-z.}])[ \t]*,[ \t]*$")
+_BIBITEM_HEAD_RE = re.compile(r"\\bibitem\s*(?:\[[^\]]*\])?\s*\{[^{}]*\}")
+
+
+def _first_author_only(source: str, at: int) -> bool:
+    """Whether *at* is in a ``\bibitem`` whose author list so far is one name."""
+    block = source.rfind(r"\begin{thebibliography}", 0, at)
+    if block < 0 or source.rfind(r"\end{thebibliography}", block, at) >= 0:
+        return False
+    heads = list(_BIBITEM_HEAD_RE.finditer(source, block, at))
+    return bool(heads) and "," not in source[heads[-1].end():at]
+
+
 def etal_edits(source: str, file: str = "") -> list[Edit]:
-    """Normalise ``et. al`` / ``et al`` to ``et al.`` without touching case."""
+    r"""``et al.`` as JACoW writes it: ``A. Alpha \emph{et al.}, “Title”…``.
+
+    Normalises ``et. al`` / ``et al`` to ``et al.`` (case kept) and italicises
+    it. In a reference, as the editors do (IPAC'24: 114 times in 133 papers),
+    also moves a comma out of the italics (``{\it et al.,}`` →
+    ``\emph{et al.},``) and drops the comma between a single first author and
+    ``et al.`` (``J.~Butler, et al.,`` → ``J.~Butler \emph{et al.},``). A
+    reference the Appendix B rewrite (FMT-REF-01) rewrites already gets all of
+    this from it; these are for the ones it leaves as written.
+    """
     spans = protected_spans(source)
     edits: list[Edit] = []
     for match in _ETAL_RE.finditer(source):
         if _blocked(spans, *match.span()):
             continue
         et, al = match.group("et"), match.group("al")
-        # House style italicises it. Not applied when the author has already
-        # wrapped it in an emphasis command, which would nest two of them.
-        preceding = source[max(0, match.start() - 12):match.start()]
-        already_emphasised = re.search(r"\\(?:emph|textit|textsl)\s*\{\s*$",
-                                       preceding) is not None
-        if already_emphasised:
-            replacement = f"{et} {al}."
-        else:
-            replacement = f"\\emph{{{et} {al}.}}"
-        edit = make_edit(
-            source, match, replacement,
-            check_id="AUTH-02",
-            tier=Tier.AUTO,
-            message=("Write it as \\emph{et al.} — italicised, no full stop "
-                     "after 'et', one after 'al'."),
-            rule="JACoW Annex B: 'et al.' punctuation",
-            file=file,
-        )
-        if edit:
-            edits.append(edit)
+        space = "~" if "~" in match.group("mid") else " "     # the author's tie is kept
+        start, end = match.span()
+        opened = _ITALIC_OPEN_RE.search(source, max(0, start - 24), start)
+        closed = _ITALIC_CLOSE_RE.match(source, end) if opened else None
+        if opened and not closed:
+            opened = None                 # "\emph{et al. and others}": not just et al.
+        # House style italicises it; an italic group already around it is kept
+        # (two would cancel each other out).
+        command = (opened.group("cmd") or "emph") if opened else "emph"
+        inner_comma = bool(closed and closed.group("comma"))
+        first = opened.start() if opened else start
+        lead = _LEAD_COMMA_RE.search(source, max(0, first - 8), first)
+        if lead and not _first_author_only(source, lead.start()):
+            lead = None
+        if not (inner_comma or lead or (opened and not opened.group("cmd"))):
+            # The plain case: the words themselves, inside any italics there are.
+            replacement = f"{et}{space}{al}." if opened else f"\\emph{{{et}{space}{al}.}}"
+            edit = make_edit(
+                source, match, replacement,
+                check_id="AUTH-02",
+                tier=Tier.AUTO,
+                message=("Write it as \\emph{et al.} — italicised, no full stop "
+                         "after 'et', one after 'al'."),
+                rule="JACoW Annex B: 'et al.' punctuation",
+                file=file,
+            )
+            if edit:
+                edits.append(edit)
+            continue
+        span_start = lead.start() if lead else first
+        span_end = closed.end() if closed else end
+        after = ((" " if lead else "") + f"\\{command}{{{et}{space}{al}.}}"
+                 + ("," if inner_comma else ""))
+        before = source[span_start:span_end]
+        if before == after or _blocked(spans, span_start, span_end):
+            continue
+        what = []
+        if lead:
+            what.append("no comma between the first author and 'et al.'")
+        if inner_comma:
+            what.append("the comma after the italics, not inside them")
+        if opened and not opened.group("cmd"):
+            what.append(r"\emph{…} rather than an old {\it …} group")
+        edits.append(Edit(
+            check_id="AUTH-02", tier=Tier.SUGGEST, confidence=Confidence.LIKELY, file=file,
+            start=span_start, end=span_end, before=before, after=after,
+            message=(f"Write it as 'A. Alpha \\emph{{et al.}}, …': {'; '.join(what)}."),
+            rule="JACoW Annex B: 'A. Alpha et al., “Title”'",
+        ))
     return edits
 
 
@@ -748,6 +806,46 @@ def author_initial_edits(source: str, author_span: tuple[int, int] | None,
 
 
 # ---------------------------------------------------------------------------
+# Affiliations: no ZIP code in a US address  (FMT-AFF-01, suggestion tier)
+# ---------------------------------------------------------------------------
+
+_AFFIL_CMD_RE = re.compile(r"\\(?:affil|affiliation|address|institute)\*?\s*(?:\[[^\]]*\]\s*)?\{")
+
+
+def affiliation_zip_edits(source: str, author_span: tuple[int, int] | None,
+                          file: str = "") -> list[Edit]:
+    r"""``Upton, NY 11973, USA`` -> ``Upton, NY, USA`` in the ``\author{}`` block.
+
+    *author_span* is the whole ``\author{}`` argument (affiliations and
+    footnotes included); ``\affil{}``-style commands are read too. See
+    :mod:`src.autofix.affiliations`.
+    """
+    from src.autofix.affiliations import CHECK_ID, MESSAGE, RULE, zip_code_fixes
+    from src.parser.latex_body import matching_brace
+
+    regions = [author_span] if author_span else []
+    for match in _AFFIL_CMD_RE.finditer(source):
+        close = matching_brace(source, match.end() - 1)
+        if close > 0:
+            regions.append((match.end(), close - 1))
+    spans = protected_spans(source)
+    edits: list[Edit] = []
+    seen: set[int] = set()
+    for start, end in regions:
+        for fix in zip_code_fixes(source[start:end]):
+            at, stop = start + fix.start, start + fix.end
+            if at in seen or _blocked(spans, at, stop):
+                continue
+            seen.add(at)
+            edits.append(Edit(
+                check_id=CHECK_ID, tier=Tier.SUGGEST, confidence=Confidence.LIKELY, file=file,
+                start=at, end=stop, before=fix.before, after=fix.after,
+                message=MESSAGE, rule=RULE,
+            ))
+    return edits
+
+
+# ---------------------------------------------------------------------------
 # Title trailing punctuation  (FMT-TITLE-02)
 # ---------------------------------------------------------------------------
 
@@ -794,8 +892,12 @@ def all_source_edits(
     file: str = "",
     author_span: tuple[int, int] | None = None,
     title_span: tuple[int, int] | None = None,
+    affiliation_span: tuple[int, int] | None = None,
 ) -> list[Edit]:
     """Every source-level candidate edit, unordered and possibly overlapping.
+
+    *author_span* is the names alone; *affiliation_span* the whole
+    ``\\author{}`` argument, affiliations included.
 
     :meth:`~src.edits.EditSet.build` is responsible for verifying, ordering and
     de-overlapping them.
@@ -806,5 +908,6 @@ def all_source_edits(
         *citation_bracket_edits(source, file),
         *etal_edits(source, file),
         *author_initial_edits(source, author_span, file),
+        *affiliation_zip_edits(source, affiliation_span, file),
         *title_punctuation_edits(source, title_span, file),
     ]

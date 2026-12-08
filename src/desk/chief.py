@@ -1,6 +1,6 @@
 """The chief editor's part of the desk: the conference in Indico, and fetching it.
 
-In chief mode (``aiagent --manage``) the desk shows the event's papers as Indico
+On the chief's desk (``aiagent serve``) the desk shows the event's papers as Indico
 lists them, which of them are already in the papers folder, and a button that
 downloads the rest and prepares them, so a chief starting on an empty folder
 sees the conference rather than an empty page.

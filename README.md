@@ -23,19 +23,26 @@ Editors do not use a terminal. **Double-click `Start Review Desk`** — the
 `.command` file on macOS, the `.bat` file on Windows — and a browser opens on
 your papers.
 
-The command line has two modes:
+The command line has three modes:
 
 ```
-aiagent --join ADDRESS --code CODE           # editor, working from the chief's
-                                             # desk: no folder (remembered)
-aiagent --manage [papers-folder] [--event N] # chief editor: the managing page
-                                             # (Indico, download, preparing)
-aiagent [papers-folder]                      # one editor working alone
+# 1. Production — the chief editor's computer is the server, editors are clients
+aiagent serve [papers-folder] [--event N]   # chief editor: the managing page
+                                            # (Indico, download, preparing, the door)
+aiagent join ADDRESS --code CODE            # editor: work from the chief's desk
+aiagent                                     # the desk this computer joined
+
+# 2. Study — a finished conference, local only, to improve the tool
+aiagent study CONFERENCE
+
+# 3. Download — a conference from Indico, for study and training material
+aiagent download CONFERENCE --event N
 ```
 
-The launcher runs the editor mode: the chief's desk this computer joined,
-else the folder it used last. In chief mode the list starts with **The conference
-in Indico**: every paper Indico has, its state and editor, and whether it is
+The launcher opens the chief's desk this computer joined; the first time, it
+asks for the address and join code the chief's page shows. An editor working
+without a chief runs both `serve` and `join` on one computer, as the chief
+does. On the managing page the list starts with **The conference in Indico**: every paper Indico has, its state and editor, and whether it is
 already in the folder, with **Download and prepare new papers**, which fetches
 what is missing, reads who holds each paper, and prepares the new ones (never
 one an editor has claimed), with progress on the page. The event can be given
@@ -67,10 +74,10 @@ number), and papers an editor is working on, and finished ones, are left alone.
 every decision, then offers the next unfinished paper. A finished paper can be
 reopened. Everything is saved as you go — there is no save button to forget.
 
-**Several editors.** The chief editor's desk (`--manage`) holds the papers.
+**Several editors.** The chief editor's desk (`aiagent serve`) holds the papers.
 It also opens a door for editors on the network: port 8770, with a join code
 shown on the chief's page (`--no-share` keeps it to this computer). Each editor runs
-`aiagent --join ADDRESS --code CODE` (no folder) on their own computer once;
+`aiagent join ADDRESS --code CODE` (no folder) on their own computer once;
 after that plain `aiagent`, or the launcher, opens the same desk. Their desk
 never opens the chief's folder:
 - **Take:** the editor takes a paper, and the claim (`aiagent_prescreen/claim.json`,
@@ -187,8 +194,7 @@ environment variable. The token is checked with `GET /api/user/` and kept in
 
 Each editor's name and desk id live in
 `~/.aiagent/desk.json` (`AIAGENT_HOME`); an editor's desk started on the chief's
-own computer keeps its own in `~/.aiagent/editor/`. Opening the desk on a folder without
-`--join` still works for one editor on their own. Code:
+own computer keeps its own in `~/.aiagent/editor/`. Code:
 `src/desk/pool.py` (chief), `src/desk/remote.py` (editor), `src/desk/bundle.py`
 (the zips, read strictly).
 
@@ -202,23 +208,47 @@ someone who has never opened a terminal.
 
 ---
 
+## Study mode: improving the tool on finished conferences
+
+```bash
+uv run python main.py download ~/HIAT2025 --event 82 --dry-run   # reads Indico only
+uv run python main.py download ~/HIAT2025 --event 82
+uv run python main.py study ~/HIAT2025
+```
+
+A downloaded conference holds each paper twice: what the author sent
+(`<CODE>/original`) and what the editors made of it (`<CODE>/current`), with
+the editors' tags in `<CODE>/manifest.json`. The study desk never writes to
+it. Its work goes in **`HIAT2025.study/`** beside it, which has the same
+layout: the files are cloned (copy-on-write on APFS and on Linux file systems
+with reflinks, so it takes almost no space; a plain copy elsewhere), and the
+tool writes `aiagent_prescreen/` and `Editing_Files/` there. Work an earlier
+version left inside the download (`aiagent_prescreen/`, `_diffs/`,
+`.aiagent_desk.json`) is moved into the workspace, decisions included
+(`src/corpus/workspace.py`).
+
+The desk is the usual one, without Indico, claims or a name box, and with:
+- **Edited by** and **Editors' tags** in the list;
+- **Measured against the editors**: every prepared paper's suggestions looked
+  for in what the editors changed, per part of the paper and per check, with
+  the corrections they made that nothing suggested (`study_score.json`);
+- **5. The editors' version** on each paper: each suggestion marked *made by
+  the editors too*, *the editors did something else*, or *not made*; what they
+  changed that nothing suggested; their tags beside the tags the tool would
+  propose; and the editors' final PDF in the PDF list.
+
+"Not made by the editors" is never "wrong": see *Reading the numbers* below.
+
 ## For maintainers: the command line
 
 ```bash
 uv sync
 
-# One submission
-uv run python main.py prescreen paper_examples/MOP030-revision-27360_author
+# One submission (writes aiagent_prescreen/ in it)
+uv run python main.py tools prescreen paper_examples/MOP030-revision-27360_author
 
-# List the decisions, then apply the accepted ones
-uv run python main.py review  paper_examples/MOP030-revision-27360_author --show
-uv run python main.py apply   paper_examples/MOP030-revision-27360_author \
-    --decisions review_decisions.json
-
-# A whole conference
-uv run python main.py prescreen-all paper_examples/ --workers 4
-# A conference pulled from Indico; only papers not prepared yet
-uv run python main.py prescreen-all NAPAC2025/ --workers 4 --skip-prepared
+# A whole folder of submissions
+uv run python main.py tools prescreen-all paper_examples/ --workers 4
 ```
 
 A run prints what it did:
@@ -240,19 +270,19 @@ applied are the labels.
 
 ```bash
 # What is in a conference, using your own Indico account (reads only)
-uv run python main.py indico --event 82
-uv run python main.py indico --event 82 --tags     # the tag vocabulary
+uv run python main.py tools indico --event 82
+uv run python main.py tools indico --event 82 --tags     # the tag vocabulary
 
-# Pull it for study. Reads only: the client refuses any non-GET request.
-uv run python main.py indico-pull ~/HIAT2025 --event 82 --dry-run
-uv run python main.py indico-pull ~/HIAT2025 --event 82
+# Download it for study. Reads only: the client refuses any non-GET request.
+uv run python main.py download ~/HIAT2025 --event 82
 
 # What can be learned from it, and what cannot
-uv run python main.py corpus      ~/HIAT2025
-# What the editors actually changed, and which corrections recur
-uv run python main.py corpus-diff ~/HIAT2025
-# How the agent's proposals compare, per check, per zone, per editor
-uv run python main.py corpus-score ~/HIAT2025
+uv run python main.py tools corpus      ~/HIAT2025
+# What the editors actually changed, and which corrections recur (into HIAT2025.study/_diffs)
+uv run python main.py tools corpus-diff ~/HIAT2025
+# How the agent's proposals compare, per check, per zone, per editor: prepares
+# every paper again in HIAT2025.study (the study desk measures without preparing)
+uv run python main.py tools corpus-score ~/HIAT2025
 ```
 
 An Indico personal token with `read:everything` is needed
@@ -298,36 +328,21 @@ files an editor sends back). The preview PDF is compiled from it.
 
 | File | What it is |
 |---|---|
-| `review.html` | One accept/reject decision per proposed change. Keyboard: `a` accept, `r` reject, `j`/`k` move. Saves `review_decisions.json`, which `apply` reads. |
 | `<ID>_edited.tex` | The source with **only** the automatic tier applied. Adoptable wholesale, sight unseen. |
 | `<ID>_edited.pdf` | Proof that the edited source still compiles. |
 | `<name>_tracked.docx` | **Word submissions:** the author's document with each correction as a Word revision. Review → Accept / Reject works per change. |
 | `edits/E0NN.patch` | Every edit as a standalone diff — `git apply` or `patch` one at a time. |
 | `history/` | A git repository: one commit per edit. `git log -p`, `git revert <sha>`. |
 | `report.md` | Findings, grouped by who has to act, plus which checks did not run and why. |
-| `edits.json` | The machine-readable edit set that `apply` operates on. |
+| `edits.json` | The machine-readable edit set the desk reads; decisions are made there. |
 | `review_state.json` | The editor's decisions, notes and hand edits, and the title and author check's email, deadline and outcome. Survives re-screening. |
 | `front_matter.json` | The paper's title and authors, read from the source for a paper prepared before reports carried them. |
 | `author_letter.txt` | The letter, once the paper is finished. |
 | `review_summary.md` | Every decision and note, for the record. |
 
-Three ways to accept a subset, all equivalent:
-
-```bash
-# from the browser
-uv run python main.py apply <folder> --decisions review_decisions.json
-# by id
-uv run python main.py apply <folder> --accept E004,E007
-# an automatic correction you disagree with
-uv run python main.py apply <folder> --reject E002
-# with git
-cd <folder>/aiagent_prescreen/history && git revert <sha>
-```
-
-`apply` verifies every edit against the current source first, so a source the
-author has revised since the run produces a clear conflict rather than a
-scrambled file. `--in-place` overwrites the author's `.tex`; without it a copy
-is written and the original is untouched.
+Decisions are made on the desk. Outside it, `history/` holds one git commit
+per edit, so `git revert <sha>` in `<folder>/aiagent_prescreen/history` undoes
+one edit and keeps the rest.
 
 ## The three tiers
 
@@ -595,6 +610,8 @@ src/
 │   ├── routes_paper.py       the routes that change or show one paper
 │   ├── routes_team.py        the chief editor, Indico, and editors joined to the chief's desk
 │   ├── routes_files.py       the page's own files, a paper's files, the file tree
+│   ├── routes_study.py       study mode: the editors' version, the measurement
+│   ├── study.py              a finished conference beside the tool's work (aiagent study)
 │   ├── jobs.py               preparing and compiling papers in the background
 │   ├── ui.py                 where the page lives, and the rules its copy follows
 │   ├── static/               the page: index.html, desk.css, js/ (plain scripts, in order)
@@ -625,6 +642,8 @@ src/
 │   ├── word_grammar.py       grammar on demand for a Word paper (same guard)
 │   ├── reference_edits.py    .bib fields and \bibitem bodies
 │   └── structural.py         reference-list reordering (applied after span edits)
+├── corpus/                   a downloaded conference: what the editors changed, scores,
+│                             and its study workspace (workspace.py)
 ├── references.py             the only door to jacow_formatter: tiers, settings, LaTeX round trip
 ├── refcheck/                 the JACoW reference rules: fix, describe, have the model fix, check
 │   ├── rules.py              one function per rule: find the error, fix it if it can
@@ -636,7 +655,7 @@ src/
 │   ├── classify.py           the only sanctioned uses of a model
 │   └── prompts.py            advisory review prompts
 ├── output/
-│   ├── review.py             review.html, per-edit patches, git history
+│   ├── review.py             per-edit patches, git history
 │   ├── docx_tracked.py       Word tracked changes, written in place (only the changed words)
 │   └── report.py             report.md / .json, from the EditSet
 └── workflow/
@@ -660,7 +679,8 @@ build. A value that may be `None` used without a check is a warning for now.
 
 The measurement against real editors runs by hand on a self-hosted runner
 labelled `jacow-corpus`, with the repository variable `JACOW_CORPUS` set to a
-conference pulled with `indico-pull`: `corpus-score --json` then
+conference downloaded with `aiagent download`: `corpus-score --json` (which
+prepares the papers in the conference's `.study` workspace) then
 `scripts/confirmation_gate.py`, which fails if a zone's confirmation rate falls
 by more than three points or its contradictions rise. The first run records
 `scripts/confirmation_baseline.json`; commit it.

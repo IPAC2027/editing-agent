@@ -6,10 +6,12 @@ final version for the same change:
 
 ==============  ============================================  =====================
 BODY-FIG-01     "Figure~\ref" mid-sentence -> "Fig.~\ref"     editors did it 81%
-BODY-HEAD-01    subsection heading in Title Case              about 90%
+BODY-HEAD-01    subsection (and third-level) heading in       about 90%
+                Title Case
 BODY-CAP-01     a figure caption ends with a full stop        89%
 BODY-TAB-01     a table caption goes above the table          9 of 9
 BODY-TAB-02     \hline -> booktabs rules                      63% (NAPAC; HIAT 0%)
+BODY-TAB-03     a table caption in Title Case                 66% (IPAC'24), 73% (NAPAC)
 BODY-EQ-01      \eqref without "Eq." -> "Eq.~\eqref"          20 of 20
 BODY-TYPO-01    a doubled word ("the the")                    37 found, 3 fixed:
                                                               the rest were missed
@@ -170,7 +172,7 @@ _SMALL_WORDS = frozenset(
 #: Lower-case abbreviations that must not gain a capital ("rf" is not "Rf").
 _LOWER_ABBREVIATIONS = frozenset("rf dc ac cw rms fwhm etc vs al".split())
 
-_HEAD_RE = re.compile(r"\\subsection\*?\s*(?:\[[^\]]*\]\s*)?\{")
+_HEAD_RE = re.compile(r"\\(?P<level>(?:sub)?subsection)\*?\s*(?:\[[^\]]*\]\s*)?\{")
 _HEAD_WORD_RE = re.compile(r"(?<![\\A-Za-z0-9'\u2019-])[A-Za-z][A-Za-z'\u2019]*"
                            r"(?:-[A-Za-z][A-Za-z'\u2019]*)*(?![A-Za-z0-9])")
 
@@ -215,7 +217,11 @@ def title_case(heading: str) -> str:
 
 
 def heading_case_edits(source: str, file: str = "") -> list[Edit]:
-    r"""``\subsection{Space charge effects}`` -> ``\subsection{Space Charge Effects}``."""
+    r"""``\subsection{Space charge effects}`` -> ``\subsection{Space Charge Effects}``.
+
+    Third-level headings (``\subsubsection``, run into the paragraph) take
+    initial capitals the same way.
+    """
     text = _text_regions(source)
     edits: list[Edit] = []
     for match in _HEAD_RE.finditer(text):
@@ -225,12 +231,93 @@ def heading_case_edits(source: str, file: str = "") -> list[Edit]:
         start, end = match.end(), close - 1
         heading = source[start:end]
         cased = title_case(heading)
+        third = match.group("level") == "subsubsection"
         edit = _edit(source, start, end, cased, check_id="BODY-HEAD-01",
-                     message="Subsection headings are written in Title Case.",
-                     rule="JACoW: subsection headings in Title Case", file=file)
+                     message=("Third-level headings are written with initial capitals."
+                              if third else "Subsection headings are written in Title Case."),
+                     rule=("JACoW: third-level headings in Initial Caps" if third
+                           else "JACoW: subsection headings in Title Case"), file=file)
         if edit:
             edits.append(edit)
     return edits
+
+
+# ---------------------------------------------------------------------------
+# Table captions are headings, in Title Case  (BODY-TAB-03)
+# ---------------------------------------------------------------------------
+
+#: A caption of more than one sentence is not a heading (JACoW: "if a
+#: full-sentence caption is needed, sentence case with a period").
+_SENTENCES_RE = re.compile(r"[.!?]\s+[A-Z]")
+#: A lone lower-case letter outside maths is a symbol ("the x and y planes").
+_LONE_LETTER_RE = re.compile(r"(?<![A-Za-z'\u2019\\-])[b-z](?![A-Za-z'\u2019-])")
+_RUN_WORD_RE = re.compile(r"[A-Za-z'\u2019]+(?:-[A-Za-z'\u2019]+)*")
+_RUN_GAP_RE = re.compile(r"[A-Za-z'\u2019 \t,;:-]*")
+
+
+def title_case_runs(text: str) -> list[tuple[int, int, str]]:
+    """``(start, end, replacement)`` for each run of words Title Case changes.
+
+    A run joins the changed words that only spaces, commas and unchanged words
+    separate; a number, a unit, maths or a command between them starts a new
+    run. So a caption's correction never covers a unit's own fix (which would
+    win the overlap and take the whole caption's correction with it), and the
+    editor sees the words that change. Lone letters are symbols and are kept.
+    """
+    cased = title_case(text)
+    for match in _LONE_LETTER_RE.finditer(text):
+        cased = cased[:match.start()] + match.group(0) + cased[match.end():]
+    if len(cased) != len(text):          # casing changes no length; be sure
+        return []
+    runs: list[list[int]] = []
+    for match in _RUN_WORD_RE.finditer(text):
+        start, end = match.span()
+        if text[start:end] == cased[start:end]:
+            continue
+        if runs and _RUN_GAP_RE.fullmatch(text, runs[-1][1], start):
+            runs[-1][1] = end
+        else:
+            runs.append([start, end])
+    return [(start, end, cased[start:end]) for start, end in runs]
+
+
+def table_caption_case_edits(source: str, file: str = "") -> list[Edit]:
+    r"""``\caption{Main beam parameters}`` -> ``\caption{Main Beam Parameters}`` in a table.
+
+    JACoW: a table caption is "normally a heading: initial caps of principal
+    words". Measured on the author's originals against the editors' finals,
+    single-sentence table captions not yet in Title Case: the editors put them
+    in Title Case 232 times of 351 at IPAC'24 (66%), 32 of 44 at NAPAC'25, 11 of
+    11 at HIAT'25. A caption of several sentences is left alone (2 of 50). A
+    final full stop is outside the correction.
+    """
+    masked_source = lb.mask_comments(source)
+    edits: list[Edit] = []
+    for item in lb.floats(source):
+        if item.env != "table":
+            continue
+        if _caption_move(source, masked_source, item, []):
+            continue                     # moved above the table: the move recases it too
+        for start, end, after in caption_case_changes(source, item):
+            edit = _edit(source, start, end, after, check_id="BODY-TAB-03",
+                         message="A table caption is a heading, in Title Case.",
+                         rule="JACoW: table captions in Title Case (initial caps)", file=file)
+            if edit:
+                edits.append(edit)
+    return edits
+
+
+def caption_case_changes(source: str, item: lb.Float) -> list[tuple[int, int, str]]:
+    """``(start, end, replacement)`` in *source* putting a table's caption in Title Case."""
+    if item.env != "table" or item.caption_text is None:
+        return []
+    start, end = item.caption_text
+    core = source[start:caption_content_end(source, start, end)].rstrip()
+    core = core[:-1] if core.endswith(".") else core
+    masked = lb._blank(core, [m.span() for m in lb._INLINE_MATH_RE.finditer(core)])
+    if _SENTENCES_RE.search(masked) or len(re.findall(r"[A-Za-z]{2,}", masked)) < 2:
+        return []
+    return [(start + a, start + b, after) for a, b, after in title_case_runs(core)]
 
 
 # ---------------------------------------------------------------------------
@@ -377,11 +464,15 @@ def _caption_move(source: str, masked: str, item: lb.Float,
     gap = block[len(core):] or "\n"
     inside = [c for c in rules if insert <= c[0] and c[1] <= insert + len(core)]
     moved = _apply(source, insert, insert + len(core), inside)
-    after = source[caption_start:caption_end] + gap + moved
+    # The move covers the caption, so the caption's Title Case (BODY-TAB-03) goes with it.
+    cased = caption_case_changes(source, item)
+    after = _apply(source, caption_start, caption_end, cased) + gap + moved
     message = "A table caption goes above the table, not below it."
     if inside:
         message += (" The table's rules are also set in booktabs style (\\toprule, "
                     "\\midrule, \\bottomrule), as JACoW tables are.")
+    if cased:
+        message += " The caption is also put in Title Case, as a table caption is a heading."
     return _edit(source, insert, caption_end, after, check_id="BODY-TAB-01",
                  message=message, rule="JACoW: table captions above the table",
                  file="")
@@ -486,6 +577,7 @@ def all_body_edits(source: str, file: str = "") -> list[Edit]:
         *equation_callout_edits(source, file),
         *heading_case_edits(source, file),
         *figure_caption_edits(source, file),
+        *table_caption_case_edits(source, file),
         *table_edits(source, file),
         *typo_edits(source, file),
     ]
@@ -494,5 +586,7 @@ def all_body_edits(source: str, file: str = "") -> list[Edit]:
 __all__ = [
     "all_body_edits", "booktabs_available", "caption_content_end",
     "equation_callout_edits", "figure_callout_edits", "figure_caption_edits",
-    "heading_case_edits", "hline_tables", "table_edits", "title_case", "typo_edits",
+    "caption_case_changes", "heading_case_edits", "hline_tables", "table_caption_case_edits",
+    "table_edits",
+    "title_case", "title_case_runs", "typo_edits",
 ]

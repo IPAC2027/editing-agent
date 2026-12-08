@@ -14,11 +14,14 @@ const TABS = [
   ["body","The paper"],
   ["panel","Editor's panel"],
 ];
+/* A study desk adds what the editors made of the paper. */
+const tabsHere = () => S.study ? TABS.concat([["editors","The editors' version"]]) : TABS;
 
 async function openPaper(folder){
   try{
     const data = await api("/api/paper?folder="+encodeURIComponent(folder));
     const same = S.folder===folder;
+    S.compare = null;                    // a study desk compares again (prepared since?)
     if(!same){ S.tab = "names"; S.cursor = 0; S.refFilter = "all";
                S.side = "review"; S.pdfName = ""; S.keepWorking = false;
                S.file = null; S.fileView = null; S.treeShut = new Set(); }
@@ -38,8 +41,6 @@ function renderUnprepared(){
   const back = el("button","crumb","← All papers"); back.onclick = backToList;
   host.appendChild(back);
   host.appendChild(el("h1",null,S.paper.paper_id));
-  const held = heldNotice(S.paper.indico);
-  if(held) host.appendChild(held);
   host.appendChild(claimNotice(S.paper.claim));
   const e = el("div","empty");
   e.appendChild(el("b",null,"Not prepared yet"));
@@ -75,6 +76,7 @@ function tabBadge(key){
     const n = (p.tags && p.tags.chosen || []).length;
     return n ? [n+" tag"+(n===1?"":"s"), "soft"] : null;
   }
+  if(key==="editors") return editorsBadge();
   return null;
 }
 
@@ -82,7 +84,7 @@ function renderPaper(){
   const p = S.paper;
   const host = $("#viewPaper");
   $("#viewWorklist").hidden = true; host.hidden = false; $("#footbar").hidden = false;
-  if(!TABS.some(([key])=>key===S.tab)) S.tab = "names";
+  if(!tabsHere().some(([key])=>key===S.tab)) S.tab = "names";
   document.querySelector("main").classList.toggle("wide", S.tab==="body" || S.tab==="refs");
   host.innerHTML = "";
 
@@ -101,8 +103,6 @@ function renderPaper(){
   if(p.build) right.appendChild(el("span","pill count", p.build));
   head.appendChild(right);
   host.appendChild(head);
-  const held = heldNotice(p.indico);
-  if(held) host.appendChild(held);
   host.appendChild(claimNotice(p.claim));
   const hold = holdBanner(p);
   if(hold) host.appendChild(hold);
@@ -120,7 +120,7 @@ function renderPaper(){
   }
 
   const tabs = el("div","tabs");
-  TABS.forEach(([key,label], i)=>{
+  tabsHere().forEach(([key,label], i)=>{
     const b = el("button",null,(i+1)+". "+label);
     const badge = tabBadge(key);
     if(badge) b.appendChild(el("span","n "+badge[1], badge[0]));
@@ -132,7 +132,7 @@ function renderPaper(){
 
   const body = el("div");
   host.appendChild(body);
-  ({names:tabNames, refs:tabRefs, body:tabBody, panel:tabPanel}[S.tab])(body);
+  ({names:tabNames, refs:tabRefs, body:tabBody, panel:tabPanel, editors:tabEditors}[S.tab])(body);
 
   updateFoot();
   // Where you are, in the address: a reload comes back to this paper and tab.

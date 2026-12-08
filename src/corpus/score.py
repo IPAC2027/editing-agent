@@ -159,30 +159,51 @@ class CheckScore:
 # Getting the agent's proposals for one paper
 # ---------------------------------------------------------------------------
 
+def prepared_proposals(folder: Path, code: str = "") -> list[tuple[str, Proposal]]:
+    """``(edit id, proposal)`` for every edit a prepared paper's files hold.
+
+    *folder* is the submission folder (the one holding ``aiagent_prescreen``).
+    LaTeX: ``edits.json``; Word: the corrections of ``word_edits.json``, as the
+    desk shows them (with the words around a short change).
+    """
+    import json
+
+    out_dir = Path(folder) / "aiagent_prescreen"
+    code = code or Path(folder).name
+    found: list[tuple[str, Proposal]] = []
+    edits_path = out_dir / "edits.json"
+    if edits_path.is_file():
+        from src.edits import EditSet
+
+        for e in EditSet.read(edits_path).edits:
+            found.append((e.id, Proposal(paper=code, check_id=e.check_id, tier=e.tier.value,
+                                         before=e.before, after=e.after)))
+    words_path = out_dir / "word_edits.json"
+    if words_path.is_file():
+        data = json.loads(words_path.read_text(encoding="utf-8"))
+        for c in data.get("corrections", []):
+            found.append((c.get("id", ""), Proposal(
+                paper=code, check_id=c.get("check_id", "?"), tier=c.get("tier", "suggest"),
+                before=c.get("shown_before") or c.get("before", ""),
+                after=c.get("shown_after") or c.get("after", ""))))
+    return found
+
+
 def propose(entry: PaperEntry) -> tuple[list[Proposal], str]:
-    """Run the agent on the author's revision. Returns ``(proposals, error)``."""
+    """Prepare the author's revision again and return ``(proposals, error)``.
+
+    The revision is prepared where it is, so *entry* must come from a study
+    workspace (:mod:`src.corpus.workspace`), never from a download.
+    """
     folder = entry.original.folder.parent      # the folder holding Source_Files
     try:
-        if entry.kind == "latex":
-            from src.workflow.prescreen import prescreen
+        if entry.kind not in ("latex", "word"):
+            return [], f"no screener for {entry.kind}"
+        from src.desk.reprepare import prepare_keeping_work
+        from src.workflow.prescreen import prescreen
 
-            paper = prescreen(folder, compile=False, git=False)
-            editset = paper.__dict__.get("editset")
-            edits = list(editset.edits) if editset else []
-            return [Proposal(paper=entry.code, check_id=e.check_id,
-                             tier=e.tier.value, before=e.before, after=e.after)
-                    for e in edits], ""
-        if entry.kind == "word":
-            from src.workflow.word_prescreen import prescreen_word
-
-            result = prescreen_word(folder)
-            return [Proposal(paper=entry.code,
-                             check_id=c.get("check_id", "?"),
-                             tier=c.get("tier", "suggest"),
-                             before=c.get("shown_before") or c.get("before", ""),
-                             after=c.get("shown_after") or c.get("after", ""))
-                    for c in (result.corrections or [])], ""
-        return [], f"no screener for {entry.kind}"
+        prepare_keeping_work(folder, lambda f: prescreen(f, compile=False, git=False))
+        return [proposal for _id, proposal in prepared_proposals(folder, entry.code)], ""
     except Exception as exc:  # noqa: BLE001 — one bad paper must not stop the run
         return [], f"{type(exc).__name__}: {exc}"
 

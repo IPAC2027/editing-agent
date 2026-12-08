@@ -6,7 +6,7 @@ agent still checks every answer and every added value comes from Crossref,
 DataCite or the JACoW proceedings.
 
 ```
-corpus (indico-pull) ──► finetune-data ──► train.jsonl / eval.jsonl
+corpus (aiagent download) ──► finetune-data ──► train.jsonl / eval.jsonl
                                               │
                          GPU: train_qwen3_lora.py ──► LoRA adapter
                                               │
@@ -34,7 +34,7 @@ conference), `rejected.jsonl` and `summary.json`. The same step through the
 agent:
 
 ```bash
-uv run python main.py indico-pull …             # once per past conference
+uv run python main.py download …                # once per past conference
 uv run python main.py finetune-data corpora/IPAC25 --out data/refs-ipac25
 ```
 

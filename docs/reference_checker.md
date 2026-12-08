@@ -49,6 +49,14 @@ text or .bib entry
 | 15 | Patent | A. N. Inventor, “Title of patent”, U.S. Patent 9 123 456, Jan. 20, 2016. |
 | 16 | Unpublished work, private communication | P. Neptune, “Title of paper”, unpublished. / P. Uranus, private communication, Jun. 2015. |
 
+Kind 3 is chosen when the reference says "this conference", and also for any
+conference reference to the paper's own conference, whatever it says ("in
+Proc. IPAC’24, …, pp. …", "…, unpublished"): its proceedings are not out while
+it is edited. The conference is known while a paper is prepared
+(`src.annexb.conferences.conference_of`): `AIAGENT_CONFERENCE`, a `conference`
+in the `index.json` of the folder holding the papers, or that folder's name
+("IPAC24", "NAPAC2025.study"). The `.bib` path makes such an entry `@thisevent`.
+
 All 33 of Appendix B's examples are tests (`tests/data/annexb_examples.py`): each must be
 read as its kind and come out exactly as printed. Three printed examples have typos the
 layout itself rules out ("Aug.-Sep", "Aug", "May."); they are corrected there.

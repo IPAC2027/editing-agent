@@ -103,6 +103,17 @@ def test_a_pdf_only_submission_is_reported_rather_than_compared_on_its_output(
     assert paper.usability() == (False, "no source file, only a PDF")
 
 
+def test_an_opendocument_paper_is_not_a_word_paper(tmp_path: Path):
+    """JACoW no longer has an OpenOffice template: an .odt is no source the tool reads."""
+    record = _write(tmp_path, "GGG07", original={"GGG07.odt": "a", "GGG07.pdf": "x"},
+                    current={"GGG07.odt": "b", "GGG07.pdf": "y"})
+    (tmp_path / "index.json").write_text(json.dumps({"event_id": 82, "papers": [record]}),
+                                         encoding="utf-8")
+    (paper,) = load(tmp_path).papers
+    assert paper.kind != "word"
+    assert paper.usability()[0] is False
+
+
 def test_the_sample_is_reported_per_format_not_as_one_number(conference: Path):
     """A LaTeX check has no evidence in a Word paper; one figure would overstate
     the sample for every check in the tool."""
@@ -124,7 +135,7 @@ def test_a_partial_download_does_not_crash(conference: Path):
 
 
 def test_a_missing_index_says_what_to_run(tmp_path: Path):
-    with pytest.raises(FileNotFoundError, match="indico-pull"):
+    with pytest.raises(FileNotFoundError, match="aiagent download"):
         load(tmp_path)
 
 

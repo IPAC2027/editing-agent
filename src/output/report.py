@@ -123,7 +123,7 @@ def _write_markdown(
         f"- **{edits['applied_automatically']}** change(s) applied automatically "
         f"(safe, reversible, already in `{paper.paper_id}_edited.tex`)",
         f"- **{edits['awaiting_decision']}** change(s) awaiting your decision "
-        f"(open `review.html`)",
+        "(decided on the review desk)",
         f"- **{tally['errors']}** problem(s) the agent will not touch",
         f"- **{tally['warnings']}** style point(s), **{tally['notes']}** note(s)",
         "",
@@ -131,13 +131,8 @@ def _write_markdown(
         "",
         "## What to do",
         "",
-        "1. Open **`review.html`** — one accept/reject decision per proposed change.",
-        "2. Save your decisions, then apply them:",
-        "",
-        "   ```",
-        "   uv run python main.py apply <this folder> --decisions review_decisions.json",
-        "   ```",
-        "",
+        "1. Decide each proposed change on the review desk (`aiagent serve` and "
+        "`aiagent join` for a conference being edited, `aiagent study` for a finished one),",
         f"   or take just the automatic changes from `{paper.paper_id}_edited.tex`, "
         "which needs no review.",
         "3. Every edit is also a single commit in **`history/`** "

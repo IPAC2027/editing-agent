@@ -6,7 +6,7 @@
 "use strict";
 
 /* ------------------------------------------------- the chief editor */
-/* Only on a desk started with --manage: the conference as Indico lists it,
+/* Only on the chief's desk (aiagent serve): the conference as Indico lists it,
    what is already in the folder, and a button to download and prepare the
    rest. Indico is only read; the token never reaches this page. */
 async function loadChiefPapers(){
@@ -309,7 +309,7 @@ function sharingPanel(){
     fact("Address", sh.addresses.join("   or   "));
     fact("Join code", sh.code);
     const host = (sh.addresses[0]||"").replace(/^https?:\/\//,"");
-    fact("Editors start", "uv run python main.py --join "+host+" --code "+sh.code);
+    fact("Editors start", "uv run python main.py join "+host+" --code "+sh.code);
     box.appendChild(t);
   }
   if(sh.editors.length){

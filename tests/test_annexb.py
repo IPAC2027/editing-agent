@@ -441,3 +441,73 @@ def test_the_bib_path_prints_appendix_b_with_the_jacow_class():
         return re.sub(r"\s+", "", t.replace("–", "-").replace("’", "'"))
     for key in ("conf", "jour", "arx", "web", "book"):
         assert canon(printed[key]) == canon(results[key].expected), key
+
+
+
+# ---------------------------------------------------------------------------
+# A paper of the conference being edited: kind 3, "this conference"
+# ---------------------------------------------------------------------------
+
+IPAC24 = conferences.Label("IPAC", "2024")
+BERG = ("J.S. Berg et al., “The hadron storage ring lattice of the Electron-Ion Collider”, "
+        "presented at IPAC'24, Nashville, TN, USA, May 2024, paper MOPC93")
+
+
+def test_a_paper_of_the_conference_being_edited_is_this_conference():
+    """IPAC'24: the editors wrote ", this conference." 84 times in 133 papers; we wrote
+    "unpublished" because nothing told the engine which conference the paper was for."""
+    with conferences.at_conference(IPAC24):
+        out = offline(BERG)
+    assert out.category == "conference_current"
+    assert out.text == ("J. S. Berg et al., “The hadron storage ring lattice of the "
+                        "Electron-Ion Collider”, presented at IPAC’24, Nashville, TN, USA, "
+                        "May 2024, paper MOPC93, this conference.")
+
+
+def test_another_conference_or_none_known_is_as_before():
+    with conferences.at_conference(conferences.Label("IPAC", "2025")):
+        assert offline(BERG).category == "conference_unpublished"
+    assert offline(BERG).category == "conference_unpublished"
+    older = ("A. Alpha, “An overview”, in Proc. IPAC'23, Venice, Italy, May 2023, "
+             "pp. 57-59. doi:10.18429/JACoW-IPAC2023-MOPA001")
+    with conferences.at_conference(IPAC24):
+        assert offline(older).category == "conference"
+
+
+def test_in_proc_of_the_current_conference_is_this_conference_too():
+    """Its proceedings are not out while it is edited: no "in Proc.", no pages."""
+    text = ("A. Alpha, “Something new”, in Proc. 15th Int. Particle Accelerator Conf. "
+            "(IPAC'24), Nashville, TN, USA, May 2024, paper MOPC12, pp. 100-103.")
+    with conferences.at_conference(IPAC24):
+        out = offline(text)
+    assert out.category == "conference_current"
+    assert "pp." not in out.text and out.text.endswith("paper MOPC12, this conference.")
+
+
+def test_a_bib_entry_of_the_current_conference_becomes_thisevent():
+    entry = (r"@inproceedings{berg, author={Berg, J. S.}, title={The hadron storage ring}, "
+             r"booktitle={Proc. IPAC'24}, venue={Nashville, TN, USA}, eventdate={2024-05}, "
+             r"pages={1-4}}")
+    with conferences.at_conference(IPAC24):
+        (result,) = bib.check_entries(entry, lookups=False, llm=False)
+    assert result.after.startswith("@thisevent{berg,")
+    (result,) = bib.check_entries(entry, lookups=False, llm=False)
+    assert result.after.startswith("@inproceedings{berg,")
+
+
+def test_the_conference_comes_from_the_setting_the_index_or_the_folders(tmp_path, monkeypatch):
+    monkeypatch.delenv(conferences.CONFERENCE_ENV, raising=False)
+    study = tmp_path / "IPAC24.study" / "MOPC67" / "original"
+    study.mkdir(parents=True)
+    assert conferences.conference_of(study) == IPAC24
+    flat = tmp_path / "NAPAC2025" / "WEP01"
+    flat.mkdir(parents=True)
+    assert conferences.conference_of(flat) == conferences.Label("NAPAC", "2025")
+    # A paper's own folder is never read: MOPAC01 would be "MOPAC'01".
+    unnamed = tmp_path / "papers" / "MOPAC01"
+    unnamed.mkdir(parents=True)
+    assert conferences.conference_of(unnamed) is None
+    (tmp_path / "papers" / "index.json").write_text(json.dumps({"conference": "LINAC'26"}))
+    assert conferences.conference_of(unnamed) == conferences.Label("LINAC", "2026")
+    monkeypatch.setenv(conferences.CONFERENCE_ENV, "HIAT'25")
+    assert conferences.conference_of(unnamed) == conferences.Label("HIAT", "2025")

@@ -608,34 +608,6 @@ def test_a_revert_can_itself_be_undone(paper_folder: Path):
     assert auto.after in compose(Paper(paper_folder))
 
 
-def test_the_standalone_review_page_offers_the_same_undo(paper_folder: Path):
-    """review.html is the no-desk path; it must not be a dead end either."""
-    page = (paper_folder / "aiagent_prescreen" / "review.html").read_text(
-        encoding="utf-8")
-    auto = _first_auto(paper_folder)
-
-    assert f"data-revert='{auto.id}'" in page
-    assert "put back" in page
-    assert "--reject" in page          # the command it builds for you
-
-
-def test_apply_honours_a_reverted_automatic_edit_from_a_decisions_file(
-        paper_folder: Path):
-    import json
-
-    from src.workflow.prescreen import apply_decisions
-
-    auto = _first_auto(paper_folder)
-    path = paper_folder / "aiagent_prescreen" / "review_decisions.json"
-    path.write_text(json.dumps({"decisions": {auto.id: "reverted"}}),
-                    encoding="utf-8")
-
-    _written, applied, _skipped = apply_decisions(
-        paper_folder, decisions_path=path, compile=False)
-
-    assert auto.id not in applied
-
-
 # ---------------------------------------------------------------------------
 # The desk on a conference pulled from Indico
 #

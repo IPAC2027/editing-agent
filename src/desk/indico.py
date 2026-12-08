@@ -8,7 +8,7 @@ and every open paper says who holds it in Indico.
 
 Two sources, the newer one wins:
 
-* the ``manifest.json`` that ``indico-pull`` left beside each paper — always
+* the ``manifest.json`` that ``aiagent download`` left beside each paper — always
   there, but only as fresh as the pull;
 * a live check (:func:`refresh`) — one read-only GET of the event's paper list,
   remembered beside the papers in ``indico_assignments.json``. The pull's own

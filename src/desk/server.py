@@ -32,6 +32,7 @@ from src.desk.handler import query_value
 from src.desk.jobs import JobRunner
 from src.desk.routes_files import FileRoutes
 from src.desk.routes_paper import PaperRoutes
+from src.desk.routes_study import StudyRoutes
 from src.desk.routes_team import TeamRoutes
 
 log = logging.getLogger(__name__)
@@ -54,12 +55,23 @@ NOT_ON_THE_MANAGING_PAGE = ("This is the chief editor's managing page: papers ar
                             "edited here. Click Edit papers at the top to open your "
                             "editing desk.")
 
+#: What a study desk does not do: it talks to no Indico and no other desk, and
+#: nobody claims a paper in a finished conference.
+NOT_IN_STUDY = frozenset({
+    "/api/indico-refresh", "/api/indico-account", "/api/claim", "/api/qa",
+    "/api/chief/event", "/api/chief/papers", "/api/chief/download", "/api/chief/indico-sync",
+    "/api/chief/given-up", "/api/chief/free", "/api/chief/editing-desk",
+    "/api/pool/papers", "/api/pool/take", "/api/pool/send",
+})
+STUDY_REFUSAL = ("This desk is studying a finished conference: it talks to no Indico and "
+                 "no other desk.")
+
 
 # ---------------------------------------------------------------------------
 # The handler
 # ---------------------------------------------------------------------------
 
-class DeskHandler(PaperRoutes, TeamRoutes, FileRoutes):
+class DeskHandler(PaperRoutes, TeamRoutes, FileRoutes, StudyRoutes):
     """The desk: which address goes to which route."""
 
     server_version = "JACoWReviewDesk/1.0"
@@ -96,6 +108,7 @@ class DeskHandler(PaperRoutes, TeamRoutes, FileRoutes):
                     "account": self._account(),
                     "indico_sync": self.sync.view() if self.sync else None,
                     "editing": self.editing.view() if self.editing else None,
+                    "study": self.study.view() if self.study else None,
                     # Where the editor was when the page was last open.
                     "place": self._config().get("last_place") if not self.chief else None,
                 })
@@ -109,7 +122,11 @@ class DeskHandler(PaperRoutes, TeamRoutes, FileRoutes):
                 rows = [row.model_dump() for row in state_module.worklist(
                     self.root, me=me.name, desk_id=me.desk_id)]
                 activity = self.sharing.activity().get("papers", {}) if self.sharing else {}
+                studied = self._study_rows() if self.study else {}
                 for row in rows:
+                    if self.study:
+                        row.update(studied.get(row["name"], {}))
+                        row["claim"] = None
                     if self.pool:
                         row["sync"] = self.pool.sync_view(Path(row["folder"]))
                     if self.sharing:
@@ -137,6 +154,14 @@ class DeskHandler(PaperRoutes, TeamRoutes, FileRoutes):
                     self._json(self._view(self._folder(query_value(query, "folder"))))
             elif route == "/api/job":
                 self._json(self.jobs.status(query_value(query, "id") or ""))
+            elif route == "/api/study/compare" and self.study:
+                from src.desk import study as study_module
+
+                self._json(study_module.compare(self._folder(query_value(query, "folder"))))
+            elif route == "/api/study/score" and self.study:
+                from src.desk import study as study_module
+
+                self._json({"score": study_module.last_score(self.study.workspace)})
             elif route == "/file":
                 self._serve_file(query)
             elif route == "/api/tree-file":
@@ -171,6 +196,10 @@ class DeskHandler(PaperRoutes, TeamRoutes, FileRoutes):
         if self.chief is not None and route not in MANAGING_ROUTES:
             self._drain()
             self._error(NOT_ON_THE_MANAGING_PAGE, HTTPStatus.FORBIDDEN)
+            return
+        if self.study is not None and route in NOT_IN_STUDY:
+            self._drain()
+            self._error(STUDY_REFUSAL, HTTPStatus.FORBIDDEN)
             return
         body = self._body()
         try:
@@ -211,6 +240,7 @@ class DeskHandler(PaperRoutes, TeamRoutes, FileRoutes):
                 "/api/chief/given-up": self._chief_given_up,
                 "/api/chief/free": self._chief_free,
                 "/api/chief/editing-desk": self._chief_editing_desk,
+                "/api/study/measure": self._study_measure,
             }.get(route)
             if handler is None:
                 self._error("unknown address", HTTPStatus.NOT_FOUND)
@@ -288,7 +318,7 @@ def serve(root: Path, *, host: str = "127.0.0.1", port: int = 8765,
           open_browser: bool = True, llm: bool = False,
           home: Path | None = None, chief=None, pool=None, sharing=None,
           sync=None, door_host: str = "0.0.0.0", editing=None,
-          close_with_stdin: bool = False) -> None:
+          close_with_stdin: bool = False, study=None) -> None:
     """Start the desk and block until interrupted.
 
     *door_host*: where the chief's door for editors listens (127.0.0.1 with
@@ -309,7 +339,7 @@ def serve(root: Path, *, host: str = "127.0.0.1", port: int = 8765,
 
         pool_module.start(sharing, host=door_host)
     handler = partial(DeskHandler, root=root, jobs=jobs, home=home, chief=chief,
-                      pool=pool, sharing=sharing, sync=sync, editing=editing)
+                      pool=pool, sharing=sharing, sync=sync, editing=editing, study=study)
 
     # Find a free port rather than failing when one desk is already open.
     last_error: OSError | None = None

@@ -7,7 +7,7 @@
 
 /* ------------------------------------------------------------------ state */
 const S = {
-  root:"", editor:"", papers:[], filter:"all", whose:"any", indico:null,
+  root:"", editor:"", papers:[], filter:"all", indico:null, study:null,
   folder:null, paper:null, tab:"names", cursor:0, job:null, refFilter:"all", side:"review",
   showApplied:false, givenUpSeen:new Set(), givenUpPrimed:false,
   chief:null, chiefPapers:null, chiefLoading:false, chiefError:"", chiefListOpen:null,

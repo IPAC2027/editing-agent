@@ -56,6 +56,7 @@ CHECK_ZONE: dict[str, str] = {
     # Front matter — the paper's own title, authors, affiliations.
     "FMT-TITLE-02": FRONT,
     "FMT-AUTH-01": FRONT,
+    "FMT-AFF-01": FRONT,
     "TITLE-01": FRONT,
 
     # References, and the citation apparatus that points at them. Citations sit
@@ -135,6 +136,8 @@ CHECK_ZONE: dict[str, str] = {
     "WORD-CAP-01": FLOATS,
     "WORD-CAP-02": FLOATS,
     "WORD-CAP-03": FLOATS,
+    "WORD-CAP-04": FLOATS,
+    "BODY-TAB-03": FLOATS,
     "TXT-ACR-01": BODY,
     "WORD-AUTH-02": FRONT,
     "REF-FORM-01": REFERENCES,

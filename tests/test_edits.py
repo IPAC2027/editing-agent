@@ -10,7 +10,6 @@ from pydantic import ValidationError
 
 from src.edits import (
     Confidence,
-    Decisions,
     Edit,
     EditConflict,
     EditSet,
@@ -179,26 +178,4 @@ def test_roundtrip_through_json():
     assert restored.apply(SOURCE, ["E001"]) == editset.apply(SOURCE, ["E001"])
 
 
-# ---------------------------------------------------------------------------
-# Decisions
-# ---------------------------------------------------------------------------
 
-def test_decisions_take_auto_plus_explicitly_accepted():
-    editset, _ = EditSet.build(SOURCE, "paper.tex", [
-        _edit(start=19, end=25, before="10 MeV", after="10~MeV"),
-        _edit(start=59, end=63, before="5 nm", after="5~nm", tier=Tier.SUGGEST),
-    ])
-    auto_id = editset.auto[0].id
-    suggest_id = editset.suggested[0].id
-
-    assert Decisions().accepted(editset) == [auto_id]
-    assert Decisions(decisions={suggest_id: "accepted"}).accepted(editset) == [
-        auto_id, suggest_id,
-    ]
-    assert Decisions(decisions={suggest_id: "rejected"}).accepted(editset) == [auto_id]
-
-
-def test_decisions_tolerate_the_browser_download_shape(tmp_path):
-    path = tmp_path / "review_decisions.json"
-    path.write_text('{"E002": "accepted"}', encoding="utf-8")
-    assert Decisions.read(path).decisions == {"E002": "accepted"}

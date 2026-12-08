@@ -115,6 +115,7 @@ CHECK_TO_TAG: dict[str, str] = {
     # Title, authors, affiliation ---------------------------------------
     "FMT-TITLE-02": "TC01",
     "FMT-AUTH-01": "TC01",
+    "FMT-AFF-01": "TC01",
 
     # References: formatting ---------------------------------------------
     "FMT-REF-01": "TC06",
@@ -158,6 +159,7 @@ CHECK_TO_TAG: dict[str, str] = {
     "BODY-HEAD-01": "TC02",
     "BODY-TAB-01": "TC03",
     "BODY-TAB-02": "TC03",
+    "BODY-TAB-03": "TC03",
     "BODY-CAP-01": "TC04",
     "FLOAT-REF-01": "TC08",
     "BODY-FIG-01": "TC09",

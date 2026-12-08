@@ -154,14 +154,15 @@ def test_the_page_is_told_which_model_is_in_use(monkeypatch):
     assert off["model"] == ""  # nothing to advertise when nothing is running
 
 
-def test_the_desk_command_accepts_the_model_options():
+@pytest.mark.parametrize("mode", ["serve", "join", "study"])
+def test_every_desk_command_accepts_the_model_options(mode):
     """The regression that prompted this: `desk --llm` was "No such option"."""
     import main
 
     params = {
         name
-        for command in main.app.registered_commands
-        if command.callback.__name__ == "desk"
+        for command in main.start.registered_commands
+        if command.callback.__name__ == mode
         for name in command.callback.__code__.co_varnames
     }
     assert {"llm", "model", "base_url"} <= params

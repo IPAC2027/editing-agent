@@ -412,7 +412,7 @@
       ],
       "summary": "The title is 14 pt bold uppercase, keeping the case of units and names (GeV, SwissFEL); authors are 'Initials Surname' separated by commas; a non-breaking space precedes each unit, written with its standard symbol.",
       "agent_guidance": {
-        "action": "Read the title, author line and body paragraphs of the Word file (FMT-TITLE-02, WORD-TITLE-01, FMT-AUTH-01, WORD-AUTH-02, WORD-UNIT-01, WORD-UNIT-02).",
+        "action": "Read the title, author line and body paragraphs of the Word file (FMT-TITLE-02, WORD-TITLE-01, FMT-AUTH-01, WORD-AUTH-02, FMT-AFF-01, WORD-UNIT-01, WORD-UNIT-02).",
         "automation": "report_only",
         "escalate_when": "a unit spelling is ambiguous (mV/MV, mT/MT), which is never case-corrected"
       },
@@ -458,7 +458,7 @@
       ],
       "summary": "Unnumbered headings, Title Case subsections, 'Figure 1:' captions ending with a full stop, heading-style table captions without one, callouts and units as in the LaTeX rules, acronyms expanded at first use.",
       "agent_guidance": {
-        "action": "Write mechanical fixes as tracked changes (WORD-UNIT-01, TXT-CITE-01, TXT-TAB-01, TXT-FIG-01 automatically; WORD-UNIT-02, TXT-EQ-01, WORD-TITLE-01, WORD-HEAD-01, WORD-HEAD-02, WORD-CAP-01, WORD-CAP-02, WORD-CAP-03 as suggestions) and report WORD-STYLE-01 and TXT-ACR-01.",
+        "action": "Write mechanical fixes as tracked changes (WORD-UNIT-01, TXT-CITE-01, TXT-TAB-01, TXT-FIG-01 automatically; WORD-UNIT-02, TXT-EQ-01, WORD-TITLE-01, WORD-HEAD-01, WORD-HEAD-02, WORD-CAP-01, WORD-CAP-02, WORD-CAP-03, WORD-CAP-04 as suggestions) and report WORD-STYLE-01 and TXT-ACR-01.",
         "automation": "suggest_only",
         "escalate_when": "the paragraph contains a hyperlink, field, equation or tracked change; it is then reported, never rewritten"
       },

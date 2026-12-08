@@ -27,7 +27,7 @@ class TeamRoutes(BaseDeskHandler):
     # -- the chief editor's actions ----------------------------------------
     def _chief_only(self):
         if self.chief is None:
-            raise ValueError("only the chief editor's desk (aiagent --manage) fetches papers")
+            raise ValueError("only the chief editor's desk (aiagent serve) fetches papers")
         return self.chief
 
     def _chief_event(self, body: dict) -> None:

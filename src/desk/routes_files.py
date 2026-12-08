@@ -46,11 +46,19 @@ class FileRoutes(BaseDeskHandler):
             raise ValueError("no file was named")
 
         base = (folder / "aiagent_prescreen").resolve()
-        target = (base / name).resolve()
-        # Allow the author's original PDF, which sits one level up.
-        if base not in target.parents and target.parent != base:
-            allowed_parent = (folder / "PDF").resolve()
-            if target.parent != allowed_parent:
+        if name.startswith("@editors/") and self.study:
+            # A study desk shows the editors' final PDF beside the tool's work.
+            from src.desk import study as study_module
+
+            target = study_module.editors_pdf_path(folder, name[len("@editors/"):])
+        else:
+            target = (base / name).resolve()
+        # Allow the author's original PDF, which sits one level up (in PDF/, or
+        # beside the source in a paper downloaded from Indico).
+        if base not in target.parents and target.parent != base and not name.startswith("@"):
+            allowed = {(folder / "PDF").resolve(), (folder / "Source_Files").resolve()}
+            if target.parent not in allowed or (target.parent != (folder / "PDF").resolve()
+                                                and target.suffix.lower() != ".pdf"):
                 raise ValueError("that file is not part of this paper")
         if not target.is_file():
             self._error("that file does not exist", HTTPStatus.NOT_FOUND)

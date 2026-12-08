@@ -1,4 +1,4 @@
-/* Starting the page: the editor's name, keeping the list up to date, boot.
+/* Starting the page: who is at the desk, keeping the list up to date, boot.
    Loaded last.
 
    Part of the review desk page: index.html loads these files in order, as
@@ -18,10 +18,6 @@ async function loadWorklist(){
   S.indico = data.indico || null;
   if(data.sharing){ S.sharing = data.sharing; noteGivenUp(); }
   if(data.indico_sync) S.indicoSync = data.indico_sync;
-  const names = [...new Set(S.papers.map(p=>p.indico && p.indico.editor)
-    .filter(Boolean))].sort();
-  const list = $("#indicoEditors"); list.innerHTML = "";
-  names.forEach(n=>{ const o=document.createElement("option"); o.value=n; list.appendChild(o); });
 }
 
 /* The chief's page shows who is taking which paper, and an editor's shows
@@ -44,29 +40,13 @@ async function keepUpToDate(){
   if(!S.folder) renderWorklist();
 }
 
-const nameInput = $("#editorName");
-let nameTimer = null;
-nameInput.addEventListener("input", ()=>{
-  clearTimeout(nameTimer);
-  nameTimer = setTimeout(async ()=>{
-    S.editor = nameInput.value.trim();
-    try{ await api("/api/editor",{editor:S.editor}); }catch(_){}
-    if(!S.indico) return;
-    try{ await loadWorklist(); }catch(_){ return; }
-    if(!S.folder){ renderWorklist(); return; }
-    const row = S.papers.find(x=>x.folder===S.folder);
-    if(row && S.paper){ S.paper.indico = row.indico;
-      if(S.paper.screened) renderPaper(); else renderUnprepared(); }
-  }, 500);
-});
-
 /* Who is at this desk. Joined to the chief's desk, an editor is known by
    their Indico account, so there is no name to type. */
 function showWho(){
   const joined = !!S.pool, managing = !!S.chief;
-  $("#whoName").hidden = joined || managing;
-  const who = $("#whoIndico"); who.hidden = !(joined || managing);
+  const who = $("#whoIndico"); who.hidden = !(joined || managing || S.study);
   if(managing){ who.textContent = "Chief editor · managing page"; return; }
+  if(S.study){ who.textContent = "Study · nothing is sent anywhere"; return; }
   if(!joined) return;
   const a = S.account || {};
   who.textContent = a.connected ? "Indico: "+(a.name || "connected")
@@ -79,7 +59,7 @@ async function reboot(){
     const setup = await api("/api/setup");
     S.chief = setup.chief || null; S.account = setup.account || null;
     S.indicoSync = setup.indico_sync || null; S.pool = setup.pool || null;
-    S.editor = setup.editor || (S.pool ? "" : S.editor); nameInput.value = S.editor;
+    S.editor = setup.editor || "";
     showWho();
     await loadWorklist();
     if(S.chief){ S.chiefPapers = null; loadChiefPapers(); }
@@ -104,21 +84,21 @@ async function reboot(){
         + "year, volume or page range.";
       badge.hidden = false;
     }
-    nameInput.value = S.editor;
     S.chief = setup.chief || null;
+    S.study = setup.study || null;
     S.sharing = setup.sharing || null;
     S.account = setup.account || null;
     S.indicoSync = setup.indico_sync || null;
     S.pool = setup.pool || null;
     S.editing = setup.editing || null;
     if(S.pool) $("#rootName").textContent = "copies of papers from "+S.pool.url;
+    if(S.study) $("#rootName").textContent = S.study.conference_path;
     showWho();
     if((setup.jobs||[]).length){ S.job = setup.jobs[0]; pollJob(); }
     await loadWorklist();
     renderWorklist();
     if(S.chief) loadChiefPapers();
     if(S.pool) loadPoolPapers();
-    if(!S.editor && !S.pool && !S.chief) nameInput.focus();
     if(S.chief || S.pool) setInterval(keepUpToDate, 10000);
     if(!S.chief){ pollConn(); setInterval(pollConn, 8000); }
     const wanted = new URLSearchParams(location.hash.slice(1));
@@ -129,7 +109,7 @@ async function reboot(){
     if(place && !S.chief){
       await openPaper(place.folder);
       if(wanted.get("side")==="pdf") S.side = "pdf";
-      if(S.paper && S.paper.screened && TABS.some(([key])=>key===place.tab)){
+      if(S.paper && S.paper.screened && tabsHere().some(([key])=>key===place.tab)){
         S.tab = place.tab; renderPaper(); }
     }
   }catch(err){

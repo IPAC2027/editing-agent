@@ -35,9 +35,12 @@ class BaseDeskHandler(BaseHTTPRequestHandler):
 
     def __init__(self, *args, root: Path, jobs: JobRunner,
                  home: Path | None = None, chief=None, pool=None, sharing=None,
-                 sync=None, editing=None, **kwargs) -> None:
+                 sync=None, editing=None, study=None, **kwargs) -> None:
         self.root = root
         self.jobs = jobs
+        # Study mode (src.desk.study.Study): *root* is a finished conference's
+        # workspace. No Indico, no claims, nothing sent anywhere.
+        self.study = study
         # An editor's desk joined to the chief's (src.desk.remote.Joined):
         # *root* then holds this editor's copies, and the papers themselves
         # live on the chief's desk. None for a desk on its own folder.
@@ -175,6 +178,15 @@ class BaseDeskHandler(BaseHTTPRequestHandler):
             view["claim"] = {"state": "mine" if sync["held"] else "copy",
                              "who": me.name, "machine": me.machine, "since": ""}
             view["sync"] = sync
+        if self.study:
+            from src.desk import study as study_module
+
+            view["claim"] = None                  # nobody claims a finished conference
+            name = study_module.editors_pdf(folder)
+            if name:
+                view.setdefault("pdf", {"choices": []})["choices"].append(
+                    {"name": "@editors/" + name, "label": "The editors' final version",
+                     "at": ""})
         if view.get("screened") and view.get("kind") in ("latex", "word"):
             from src.desk.jobs import grammar_label
 
@@ -197,6 +209,8 @@ class BaseDeskHandler(BaseHTTPRequestHandler):
         written.
         """
         folder = self._folder(body.get("folder"))
+        if self.study:
+            return folder, ReviewState.load(folder)      # nobody to claim it from
         me = self._me()
         if self.pool:
             self.pool.require_held(folder)

@@ -10,11 +10,16 @@
 
 from __future__ import annotations
 
-import logging
 import html
+import json
+import logging
+import os
 import re
 import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -243,5 +248,77 @@ def find_paper(title: str, label: Label | None = None, paper_id: str = "",
     return best if best is not None and score >= need else None
 
 
+# ---------------------------------------------------------------------------
+# The conference the paper being prepared belongs to
+# ---------------------------------------------------------------------------
+
+#: Set while a paper is prepared (src.workflow.prescreen). A reference to
+#: another paper of the same conference is Appendix B's kind 3, "…, presented
+#: at IPAC’25, Taipei, Taiwan, Jun. 2025, paper MOAB01, this conference." — its
+#: proceedings are not out yet, so it is neither "in Proc." nor "unpublished".
+#: Without it the reference engine could only tell when the author had written
+#: "this conference" themselves (IPAC'24: 84 such corrections by the editors in
+#: the first 133 papers, none suggested).
+_CURRENT: ContextVar[Label | None] = ContextVar("current_conference", default=None)
+
+#: Overrides everything else: AIAGENT_CONFERENCE="IPAC'24".
+CONFERENCE_ENV = "AIAGENT_CONFERENCE"
+
+
+def current() -> Label | None:
+    """The conference of the paper being prepared, if it is known."""
+    return _CURRENT.get()
+
+
+@contextmanager
+def at_conference(label: Label | None):
+    """Prepare a paper of *label*'s conference within this block."""
+    token = _CURRENT.set(label)
+    try:
+        yield label
+    finally:
+        _CURRENT.reset(token)
+
+
+def is_current(text: str) -> bool:
+    """Whether *text* ("IPAC'24", "Proc. IPAC2024") names the current conference."""
+    here = _CURRENT.get()
+    if here is None or not text:
+        return False
+    found = label_in(text)
+    return bool(found) and (found[0].series.lower(), found[0].year) == (
+        here.series.lower(), here.year)
+
+
+def conference_of(folder: Path) -> Label | None:
+    """The conference a submission *folder* belongs to, or None when nothing says.
+
+    In order: :data:`CONFERENCE_ENV`; a ``conference`` in the ``index.json`` of
+    the folder holding the papers; the name of that folder, or of the one above
+    it ("IPAC24", "NAPAC2025.study", "NAPAC2026/papers"). A paper's own folder
+    is never read: a paper code such as MOPAC01 looks like a label.
+    """
+    given = os.environ.get(CONFERENCE_ENV, "").strip()
+    if given:
+        found = label_in(given)
+        return found[0] if found else None
+    folder = Path(folder).resolve()
+    # <root>/<CODE>/original (a download or study workspace), or <root>/<paper>.
+    root = folder.parent.parent if folder.name in ("original", "current") else folder.parent
+    try:
+        recorded = json.loads((root / "index.json").read_text(encoding="utf-8"))
+        found = label_in(str(recorded.get("conference") or "")) if isinstance(
+            recorded, dict) else None
+        if found:
+            return found[0]
+    except (OSError, ValueError):
+        pass
+    for name in (root.name, root.parent.name):
+        found = label_in(name)
+        if found:
+            return found[0]
+    return None
+
+
 __all__ = ["Label", "label_in", "venue", "find_paper", "refdb_search", "Paper", "SERIES",
-           "LABEL_RE"]
+           "LABEL_RE", "at_conference", "conference_of", "current", "is_current"]

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from src.edits import EditSet
-from src.workflow.prescreen import apply_decisions, prescreen
+from src.workflow.prescreen import prescreen
 
 TEX = r"""% v 2.3  JACoW template
 \documentclass[
@@ -107,57 +107,6 @@ def test_every_edit_has_its_own_applicable_patch(submission: Path):
 # ---------------------------------------------------------------------------
 # Accept / reject actually applies
 # ---------------------------------------------------------------------------
-
-def test_apply_takes_only_the_accepted_subset(submission: Path):
-    _run(submission)
-    out = submission / "aiagent_prescreen"
-    editset = EditSet.read(out / "edits.json")
-    original = (submission / "Source_Files" / "TEST001.tex").read_text(encoding="utf-8")
-
-    suggested = editset.suggested
-    assert suggested, "the fixture should produce at least one decision"
-    chosen = suggested[0]
-
-    target, applied, unknown = apply_decisions(
-        submission, accept=[chosen.id], compile=False,
-    )
-    assert not unknown
-    assert chosen.id in applied
-    result = target.read_text(encoding="utf-8")
-    assert chosen.after in result
-    # Every *other* suggestion stayed out.
-    for other in suggested[1:]:
-        assert result == result  # nothing asserted about text that may overlap
-        assert other.id not in applied
-    # The author's source is never touched unless asked.
-    assert (submission / "Source_Files" / "TEST001.tex").read_text(encoding="utf-8") == original
-
-
-def test_apply_from_a_decisions_file(submission: Path):
-    _run(submission)
-    out = submission / "aiagent_prescreen"
-    editset = EditSet.read(out / "edits.json")
-    suggested = editset.suggested
-    decisions = {suggested[0].id: "accepted"}
-    for edit in suggested[1:]:
-        decisions[edit.id] = "rejected"
-    (out / "review_decisions.json").write_text(
-        json.dumps({"decisions": decisions}), encoding="utf-8",
-    )
-
-    _target, applied, _unknown = apply_decisions(
-        submission, decisions_path=Path("review_decisions.json"), compile=False,
-    )
-    assert suggested[0].id in applied
-    for edit in suggested[1:]:
-        assert edit.id not in applied
-
-
-def test_apply_with_no_arguments_takes_only_the_auto_tier(submission: Path):
-    _run(submission)
-    editset = EditSet.read(submission / "aiagent_prescreen" / "edits.json")
-    _target, applied, _unknown = apply_decisions(submission, compile=False)
-    assert sorted(applied) == sorted(e.id for e in editset.auto)
 
 
 # ---------------------------------------------------------------------------
@@ -261,34 +210,14 @@ def test_reorder_is_offered_as_a_single_structural_decision(submission: Path):
     assert plan.reorder.current_order == ["second", "first"]
     assert plan.reorder.desired_order == ["first", "second"]
 
-    _target, applied, _unknown = apply_decisions(
-        submission, accept=[plan.reorder.id], compile=False,
-    )
-    assert plan.reorder.id in applied
-    edited = (out / "TEST001_edited.tex").read_text(encoding="utf-8")
+    from src.autofix.structural import apply_reorder
+
+    edited = apply_reorder((out / "TEST001_edited.tex").read_text(encoding="utf-8"),
+                           plan.reorder)
     keys = re.findall(r"\\bibitem\s*\{([^}]+)\}", edited)
     assert keys == ["first", "second"]
     # Reordering alone must not change a single character of entry text.
     assert "A first paper" in edited and "A second paper" in edited
-
-
-def test_review_html_offers_one_decision_per_suggestion(submission: Path):
-    _run(submission)
-    out = submission / "aiagent_prescreen"
-    html = (out / "review.html").read_text(encoding="utf-8")
-    editset = EditSet.read(out / "edits.json")
-    from src.autofix.structural import StructuralPlan
-
-    plan = StructuralPlan.read(out / "structural.json")
-
-    expected = [e.id for e in editset.suggested] + [d.id for d in plan.decisions]
-    for edit_id in expected:
-        assert f'data-id="{edit_id}"' in html
-    # AUTO edits are listed for the record but are not decisions.
-    for edit in editset.auto:
-        assert f'data-id="{edit.id}"' not in html
-    assert "review_decisions.json" in html
-    assert "main.py apply" in html
 
 
 def test_offline_checks_say_not_checked_rather_than_reporting_a_problem(

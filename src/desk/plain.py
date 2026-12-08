@@ -136,7 +136,9 @@ EXPLANATIONS: dict[str, Explanation] = {
     ),
     "AUTH-02": Explanation(
         "'et al.' punctuation",
-        "It is written 'et al.' — no full stop after 'et', one after 'al'.",
+        "It is written 'et al.', in italics — no full stop after 'et', one after "
+        "'al' — with no comma before it and any comma after the italics: "
+        "'A. Alpha et al., “Title”'.",
         fixed=(
             "the punctuation of 'et al.'"
         ),
@@ -161,6 +163,13 @@ EXPLANATIONS: dict[str, Explanation] = {
         fixed=(
             "author names, now given as initials and surname"
         ),
+        owner=EDITOR,
+    ),
+    "FMT-AFF-01": Explanation(
+        "ZIP code in an affiliation",
+        "An affiliation gives the institute, the city and the country; a US "
+        "address is written without its ZIP code: 'Upton, NY, USA'.",
+        fixed="the ZIP codes in the affiliations",
         owner=EDITOR,
     ),
     "FMT-TITLE-02": Explanation(
@@ -567,6 +576,13 @@ EXPLANATIONS: dict[str, Explanation] = {
         "A table caption written as a heading has no full stop at the end.",
         owner=EDITOR,
     ),
+    "WORD-CAP-04": Explanation(
+        "Table caption case",
+        "A table caption is a heading, in Title Case: each principal word "
+        "capitalised. A caption of several sentences is left in sentence case.",
+        fixed="table captions, now in Title Case",
+        owner=EDITOR,
+    ),
     "TXT-ACR-01": Explanation(
         "Acronym not expanded",
         "Every acronym is written out in full the first time it is used, in the "
@@ -621,9 +637,16 @@ EXPLANATIONS: dict[str, Explanation] = {
     ),
     "BODY-HEAD-01": Explanation(
         "Subsection heading case",
-        "Subsection headings are written in Title Case: each word capitalised "
-        "except articles and short prepositions.",
+        "Subsection and third-level headings are written in Title Case: each "
+        "word capitalised except articles and short prepositions.",
         fixed="subsection headings, now in Title Case",
+        owner=EDITOR,
+    ),
+    "BODY-TAB-03": Explanation(
+        "Table caption case",
+        "A table caption is a heading, in Title Case: each principal word "
+        "capitalised. A caption of several sentences is left in sentence case.",
+        fixed="table captions, now in Title Case",
         owner=EDITOR,
     ),
     "BODY-CAP-01": Explanation(

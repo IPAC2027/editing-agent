@@ -478,7 +478,8 @@ def _read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-#: A conference pulled by ``indico-pull`` puts two revisions under each paper:
+#: A conference downloaded from Indico (``aiagent download``, or the chief's
+#: desk) puts two revisions under each paper:
 #: ``<CODE>/original`` is what the author submitted and ``<CODE>/current`` is
 #: what the editors made of it. The desk reviews the author's, which is the one
 #: an editor would actually be handed.

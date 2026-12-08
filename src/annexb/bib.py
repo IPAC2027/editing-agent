@@ -277,6 +277,9 @@ def to_ref(e: Entry) -> Ref:
             kind = "conference"
         elif get("institution"):
             kind = "report" if r.authors else "technical_report"
+    if kind in ("conference", "conference_unpublished") and conferences.is_current(
+            _plain(get("eventtitle") or get("booktitle") or get("series"))):
+        kind = "conference_current"                  # a paper of the conference being edited
     r.category = kind
     journal = _plain(get("journal", "journaltitle", "shortjournal"))
     if journal and kind in ("journal", "accepted", "submitted"):

@@ -7,8 +7,8 @@ The shape of a run
    must decide or chase.
 3. Compute **edits** — byte-exact, individually reversible span replacements.
 4. Apply the AUTO tier and nothing else.  Recompile to prove the result builds.
-5. Write the review surface: ``review.html`` (one decision per SUGGEST edit),
-   per-edit patches, a git history, and ``edits.json`` for ``aiagent apply``.
+5. Write per-edit patches, a git history, and ``edits.json``, which the review
+   desk reads: each SUGGEST edit is decided there.
 
 Two invariants hold by construction, and are asserted by the test suite:
 
@@ -31,7 +31,7 @@ import shutil
 from pathlib import Path
 
 from src.checks import formatting_checks, reference_checks, template_checks
-from src.edits import Decisions, EditSet, Tier, sha256
+from src.edits import EditSet, Tier, sha256
 from src.lookup_status import STATUS
 from src.models import Finding, Paper, Severity
 from src.parser import bib_parser, latex_parser
@@ -43,7 +43,9 @@ class WordSubmissionError(Exception):
     """Raised when the submission appears to be a Word document, not LaTeX."""
 
 
-_WORD_EXTS = {".docx", ".doc", ".odt", ".rtf"}
+#: OpenDocument (.odt) is not among them: JACoW no longer has an OpenOffice
+#: template, so a paper sent only as .odt is not prepared (like a PDF alone).
+_WORD_EXTS = {".docx", ".doc", ".rtf"}
 
 # How many items an editor should have to look at per paper.  Not a hard cap —
 # a genuinely broken paper has more — but exceeding it is a signal that the
@@ -335,16 +337,26 @@ def prescreen(
     Writes into ``<folder>/aiagent_prescreen/``:
 
     ==========================  ===================================================
-    ``review.html``             one accept/reject decision per SUGGEST edit
     ``<ID>_edited.tex``         source with the AUTO tier applied, nothing else
-    ``edits.json``              the machine-readable EditSet, read by ``apply``
+    ``edits.json``              the machine-readable EditSet, read by the desk
     ``edits/E0NN.patch``        every edit as a standalone, applicable diff
     ``history/``                a git repo with one commit per edit
     ``changes.patch``           AUTO + SUGGEST as one diff, for a diff tool
     ``report.md`` / ``.json``   findings, and which checks did not run
     ``<ID>_edited.pdf``         compiled proof that the edited source builds
     ==========================  ===================================================
+
+    The paper's conference (:func:`src.annexb.conferences.conference_of`) is
+    known throughout, so a reference to another paper of it is written
+    "…, paper MOAB01, this conference."
     """
+    from src.annexb.conferences import at_conference, conference_of
+
+    with at_conference(conference_of(folder)):
+        return _prescreen(folder, llm=llm, compile=compile, git=git)
+
+
+def _prescreen(folder: Path, *, llm: bool, compile: bool, git: bool) -> Paper:
     STATUS.reset()
 
     fmt = detect_source_format(folder)
@@ -424,6 +436,8 @@ def prescreen(
         # emails, title text without its \thanks footnote.
         author_span=getattr(parsed, "author_names_span", None),
         title_span=getattr(parsed, "title_text_span", None),
+        # ...and the whole \author{} argument for the affiliations' addresses.
+        affiliation_span=getattr(parsed, "author_span", None),
     )
     # The body: figures, tables, headings and typing errors, as suggestions.
     from src.autofix.latex_body_edits import all_body_edits
@@ -487,11 +501,7 @@ def prescreen(
     if kept_grammar and kept_grammar.get("source_sha256") != sha256(source):
         (out_dir / grammar.GRAMMAR_FILE).unlink(missing_ok=True)
 
-    from src.output.review import (
-        write_git_history,
-        write_per_edit_patches,
-        write_review_html,
-    )
+    from src.output.review import write_git_history, write_per_edit_patches
 
     editset.write(out_dir / "edits.json")
     structural.write(out_dir / "structural.json")
@@ -599,17 +609,6 @@ def prescreen(
         bib_editset=bib_editset,
     )
     stamp_report(out_dir)
-    write_review_html(
-        editset,
-        out_dir,
-        paper_id=paper.paper_id,
-        folder=str(folder),
-        findings=paper.findings,
-        auto_applied=len(auto_ids),
-        build_status=build_status,
-        has_history=history is not None,
-        structural=structural,
-    )
 
     vars(paper)["editset"] = editset
     vars(paper)["structural"] = structural
@@ -668,93 +667,6 @@ def _reset_dir(out_dir: Path) -> None:
             (out_dir / name).write_bytes(data)
         except OSError:
             pass
-
-
-def apply_decisions(
-    folder: Path,
-    *,
-    accept: list[str] | None = None,
-    reject: list[str] | None = None,
-    decisions_path: Path | None = None,
-    write_to_source: bool = False,
-    compile: bool = True,
-) -> tuple[Path, list[str], list[str]]:
-    """Apply a chosen subset of edits from a previous prescreen run.
-
-    This is the command that was missing.  ``review.html`` recorded decisions
-    into browser storage and downloaded a JSON file that nothing read, so the
-    editor's only real choice was all-or-nothing.
-
-    Returns ``(written_path, applied_ids, skipped_ids)``.  Every ``before`` is
-    verified against the current source first, so a source the author has since
-    revised produces a clear conflict instead of a scrambled file.
-    """
-    out_dir = folder / "aiagent_prescreen"
-    editset_path = out_dir / "edits.json"
-    if not editset_path.exists():
-        raise FileNotFoundError(
-            f"No edits.json in {out_dir}. Run 'prescreen' on this folder first."
-        )
-    editset = EditSet.read(editset_path)
-
-    tex_path = _find_tex(folder)
-    source = tex_path.read_text(encoding="utf-8", errors="replace")
-
-    chosen = [edit.id for edit in editset.auto]
-    if decisions_path is not None:
-        path = decisions_path
-        if not path.is_absolute():
-            path = folder / path if (folder / path).exists() else out_dir / path
-        decisions = Decisions.read(path)
-        chosen = decisions.accepted(editset)
-    if accept:
-        chosen.extend(accept)
-    if reject:
-        rejected = set(reject)
-        chosen = [edit_id for edit_id in chosen if edit_id not in rejected]
-
-    # Preserve order and drop duplicates.
-    seen: set[str] = set()
-    ordered = [i for i in chosen if not (i in seen or seen.add(i))]
-
-    # Stage two ids (structural changes) are applied separately, after the span
-    # edits, so they must not be handed to EditSet.apply.
-    from src.autofix.structural import StructuralPlan, apply_reorder
-
-    structural_path = out_dir / "structural.json"
-    plan = StructuralPlan.read(structural_path) if structural_path.exists() else None
-    structural_ids = {decision.id for decision in plan.decisions} if plan else set()
-
-    span_known = {edit.id for edit in editset.edits}
-    unknown = [i for i in ordered if i not in span_known and i not in structural_ids]
-    span_ids = [i for i in ordered if i in span_known]
-    chosen_structural = [i for i in ordered if i in structural_ids]
-
-    result = editset.apply(source, span_ids)
-
-    # Re-derived against the text stage one produced, so the entry boundaries
-    # are always current and a changed reference list is a clear conflict.
-    applied_structural: list[str] = []
-    if plan:
-        for decision in plan.decisions:
-            if decision.id in set(chosen_structural):
-                result = apply_reorder(result, decision)
-                applied_structural.append(decision.id)
-
-    applied = span_ids + applied_structural
-    target = tex_path if write_to_source else out_dir / f"{tex_path.stem}_edited.tex"
-    target.write_text(result, encoding="utf-8")
-
-    if compile and not write_to_source:
-        from src.latex_build import compile_tex
-
-        try:
-            compile_tex(folder, target, tex_path.stem, out_dir)
-        except Exception:  # noqa: BLE001 — a failed proof build is reported, not fatal
-            log.debug("ignored", exc_info=True)
-            pass
-
-    return target, applied, unknown
 
 
 def _compile(folder: Path, edited_tex: Path, paper: Paper, out_dir: Path) -> str:

@@ -205,7 +205,7 @@ class Pool:
         """Why *me* may not take papers: "" when Indico has them as a paper editor
         or an editing manager.
 
-        The chief's desk always has Indico behind it (``--manage``); a pool
+        The chief's desk always has Indico behind it (``aiagent serve``); a pool
         without it (tests) has nobody to ask.
         """
         if self.sync is None:

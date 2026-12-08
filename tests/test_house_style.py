@@ -204,6 +204,29 @@ def test_a_correct_emphasised_et_al_produces_nothing():
     assert etal_edits("A. Author \\emph{et al.}, Title\n") == []
 
 
+BIB = ("\\begin{thebibliography}{9}\n"
+       "\\bibitem{a} J.~Butler, et al., \"Report\", 2023.\n"
+       "\\bibitem{b} F. Micolon {\\it et al.,} ``From RHIC'', presented.\n"
+       "\\bibitem{c} R. Walker \\textit{et~al.,} Diamond-II TDR, 2022.\n"
+       "\\bibitem{d} A. Alpha, B. Beta, et al., \"X\", 2020.\n"
+       "\\end{thebibliography}\n")
+
+
+def test_et_al_in_a_reference_as_the_editors_write_it():
+    """IPAC'24: "J.~Butler, et al.," -> "J.~Butler \\emph{et al.},", the comma out of the
+    italics — 114 times in 133 papers."""
+    pairs = _pairs(etal_edits(BIB))
+    assert (", et al.", " \\emph{et al.}") in pairs                  # single first author
+    assert ("{\\it et al.,}", "\\emph{et al.},") in pairs            # comma out, \emph
+    assert ("\\textit{et~al.,}", "\\textit{et~al.},") in pairs      # command and tie kept
+    assert ("et al.", "\\emph{et al.}") in pairs                     # after two authors: comma kept
+
+
+def test_an_old_italic_group_is_not_given_an_emph_inside():
+    """\\emph inside {\\it …} prints upright."""
+    assert _pairs(etal_edits("as {\\it et al.} found\n")) == [("{\\it et al.}", "\\emph{et al.}")]
+
+
 # ---------------------------------------------------------------------------
 # 4. The bibliography mechanism is the author's business
 # ---------------------------------------------------------------------------

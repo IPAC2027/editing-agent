@@ -116,11 +116,40 @@ def test_title_case(heading: str, wanted: str):
     assert body.title_case(heading) == wanted
 
 
-def test_only_subsection_headings_are_recased():
+def test_subsection_and_third_level_headings_are_recased_not_sections():
+    """Sections are set in capitals by the class; third-level headings take
+    initial capitals like subsections (JACoW)."""
     source = ("\\begin{document}\n\\section{introduction}\n\\subsection{Data collection}\n"
               "\\subsubsection{data reduction}\n\\end{document}")
     assert [(e.before, e.after) for e in body.heading_case_edits(source)] == [
-        ("Data collection", "Data Collection")]
+        ("Data collection", "Data Collection"), ("data reduction", "Data Reduction")]
+
+
+TABLES = r"""\documentclass{jacow}\begin{document}
+\begin{table}[t!]\centering
+\caption{LHC design, achieved and Run~3 target Pb beam parameters at the start of collisions~\cite{a}.}
+\label{t1}\begin{tabular}{c}\end{tabular}\end{table}
+\begin{table}\caption{Beam size in mm for x and y with rms values}\end{table}
+\begin{table}\caption{Parameters. The values for both planes are shown.}\end{table}
+\begin{figure}\caption{beam size in the ring.}\end{figure}
+\end{document}"""
+
+
+def test_a_table_caption_is_a_heading_in_title_case():
+    """IPAC'24: editors put single-sentence table captions in Title Case 232 times of 351."""
+    pairs = [(e.before, e.after) for e in body.table_caption_case_edits(TABLES)]
+    assert pairs == [
+        ("design, achieved", "Design, Achieved"),            # a run stops at Run~3 ...
+        ("target Pb beam parameters at the start of collisions",
+         "Target Pb Beam Parameters at the Start of Collisions"),   # ... and before the stop
+        ("size in mm for x and y with rms values", "Size in mm for x and y with rms Values"),
+    ]
+    assert {e.check_id for e in body.table_caption_case_edits(TABLES)} == {"BODY-TAB-03"}
+
+
+def test_title_case_runs_never_cover_a_unit_or_maths():
+    runs = body.title_case_runs(r"final settings for the 6.8~$Z$~TeV ion run")
+    assert [after for _, _, after in runs] == ["Final Settings", "Ion Run"]
 
 
 # ---------------------------------------------------------------------------
@@ -161,8 +190,11 @@ def test_a_caption_below_moves_above_with_its_label_and_the_rules_go_booktabs():
     assert [e.check_id for e in edits] == ["BODY-TAB-01"]
     text = _applied(BODY, edits)
     table = text[text.index("\\begin{table}"):text.index("\\end{table}")]
-    assert table.index("\\caption{Machine parameters}") < table.index("\\label{tab:p}") \
+    # The move covers the caption, so it carries the caption's Title Case (BODY-TAB-03).
+    assert table.index("\\caption{Machine Parameters}") < table.index("\\label{tab:p}") \
         < table.index("\\begin{tabular}")
+    assert "Title Case" in edits[0].message
+    assert body.table_caption_case_edits(BODY) == []
     assert "\\begin{tabular}{lc}" in table
     assert table.count("\\toprule") == 1 and "\\hline" not in table
     assert table.index("\\toprule") < table.index("\\midrule") < table.index("\\bottomrule")

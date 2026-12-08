@@ -24,6 +24,8 @@ WORD-HEAD-02        subsection heading in Title Case                      sugges
 WORD-CAP-01         "Figure 1 -" / "Fig. 1." -> "Figure 1:"               suggest
 WORD-CAP-02         figure caption ends with a full stop                  suggest
 WORD-CAP-03         heading-style table caption has no full stop          suggest
+WORD-CAP-04         table caption in Title Case (a heading)               suggest
+FMT-AFF-01          no ZIP code in a US affiliation address               suggest
 ==================  =====================================================  =======
 
 Report-only (no safe automatic fix): WORD-STYLE-01 (body text in a heading
@@ -286,7 +288,36 @@ def _caption_fixes(p: _Para) -> list[BodyFix]:
             and not re.search(r"[.!?]\s+\S", stripped[m.end():-1]):
         fixes.append(BodyFix(p.index, len(stripped) - 1, len(stripped), ".", "", "suggest",
                              "WORD-CAP-03", "A heading-style table caption has no full stop."))
+    if not figure:
+        fixes += _table_caption_case(p, m.end(), len(stripped))
     return fixes
+
+
+def _table_caption_case(p: _Para, start: int, end: int) -> list[BodyFix]:
+    """WORD-CAP-04: a table caption is a heading, in Title Case (one fix per run of words).
+
+    The same rule and measurement as LaTeX's BODY-TAB-03 (src.autofix.latex_body_edits);
+    the Word captions of IPAC'24: put in Title Case by the editors 52 times of 82.
+    A caption of several sentences is left alone; a final full stop is outside.
+    """
+    from src.autofix.latex_body_edits import _SENTENCES_RE, title_case_runs
+
+    core = p.text[start:end]
+    if core.endswith("."):
+        core = core[:-1]
+    if _SENTENCES_RE.search(core) or len(re.findall(r"[A-Za-z]{2,}", core)) < 2:
+        return []
+    return [BodyFix(p.index, start + a, start + b, p.text[start + a:start + b], after, "suggest",
+                    "WORD-CAP-04", "A table caption is a heading, in Title Case.")
+            for a, b, after in title_case_runs(core)]
+
+
+def _affiliation_fixes(p: _Para) -> list[BodyFix]:
+    """FMT-AFF-01: no ZIP code in a US address (src.autofix.affiliations)."""
+    from src.autofix.affiliations import CHECK_ID, MESSAGE, zip_code_fixes
+
+    return [BodyFix(p.index, f.start, f.end, f.before, f.after, "suggest", CHECK_ID, MESSAGE)
+            for f in zip_code_fixes(p.text)]
 
 
 def _title_fixes(p: _Para) -> list[BodyFix]:
@@ -528,19 +559,25 @@ def body_fixes(doc_path: Path, *, spelling: bool = False, model: str = "",
     found_by: dict[int, list[BodyFix]] = {}
     author_paras: list[_Para] = []
     text_paras: list[_Para] = []
+    front = True                     # before the abstract: authors and affiliations
     for p, role in _roles(body):
         style = p.style.lower()
+        if "abstract" in style or re.match(r"\s*abstract\b", p.text, re.I):
+            front = False
         found: list[BodyFix] = []
         if role == "title":
             found += _title_fixes(p)
         elif role == "author":
             if p is next((q for q, r in _roles(body) if r == "author"), None):
                 found += _author_fixes(p)
+            found += _affiliation_fixes(p)
             author_paras.append(p)
         elif role == "skip":
             continue
         else:
             text_paras.append(p)
+            if front and "heading" not in style:
+                found += _affiliation_fixes(p)   # affiliations without the JACoW styles
             found += _heading_fixes(p, findings)
             if "heading" not in style:
                 found += _caption_fixes(p)

@@ -33,8 +33,9 @@ SOURCE_KINDS = {
     ".tex": "latex",
     ".docx": "word",
     ".doc": "word",
-    ".odt": "word",
 }
+# No ".odt": JACoW no longer has an OpenOffice template, so such a paper has no
+# source the tool reads.
 
 #: Extensions that are never the paper itself.
 _NOT_THE_PAPER = {".pdf", ".png", ".jpg", ".jpeg", ".eps", ".bmp", ".tif", ".tiff",
@@ -177,7 +178,7 @@ def load(root: Path) -> Corpus:
     index_path = root / "index.json"
     if not index_path.exists():
         raise FileNotFoundError(
-            f"No index.json in {root}. Run 'indico-pull' first, or point this at "
+            f"No index.json in {root}. Run 'aiagent download' first, or point this at "
             "the folder it wrote."
         )
     index = json.loads(index_path.read_text(encoding="utf-8"))

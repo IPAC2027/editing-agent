@@ -68,9 +68,6 @@ away, because on a normal paper there are eight of them and they are all the
 same spacing fix — and every one of them has a way back:
 
 * at the desk, **Put back as submitted**, with a note;
-* in `review.html`, a **put back** tick that writes the same value and builds
-  the `apply` command for you;
-* on the command line, `apply --reject <id>`;
 * in `history/`, `git revert <sha>`.
 
 Putting one back is stored under its own value, `reverted`, rather than
@@ -89,10 +86,9 @@ note, and the desk says so on the card.
 
 ```
 aiagent_prescreen/
-├── review.html            one accept/reject decision per SUGGEST edit
 ├── <ID>_edited.tex        the AUTO tier applied, and nothing else
 ├── <ID>_edited.pdf        proof that the edited source still compiles
-├── edits.json             the EditSet — what `apply` reads
+├── edits.json             the EditSet — what the desk reads
 ├── structural.json        the reference-list permutation, if one is needed
 ├── edits/E0NN.patch       every edit as a standalone, applicable diff
 ├── history/               a git repo: one commit per edit
@@ -101,32 +97,18 @@ aiagent_prescreen/
 └── repair_plan.json       machine-readable, generated from the EditSet
 ```
 
-The workflow:
+Each suggestion is decided on the desk (``aiagent serve`` and ``join`` in
+production, ``aiagent study`` on a finished conference). Outside the desk,
+`history/` holds one commit per edit:
 
 ```bash
-aiagent prescreen  <folder>        # safe changes applied, decisions prepared
-aiagent review     <folder>        # accept/reject each remaining change
-aiagent apply      <folder> --decisions review_decisions.json
-```
-
-`review.html` has keyboard shortcuts (`a` accept, `r` reject, `j`/`k` move) and
-writes `review_decisions.json`, which `apply` **reads** — the previous panel
-wrote decisions to browser storage and downloaded a file that no code consumed,
-so the editor's only real choice was all of `<ID>_edited.tex` or none of it.
-
-Editors who would rather not use the HTML at all have two other routes to the
-same place:
-
-```bash
-aiagent apply <folder> --accept E004,E007      # by id
 cd aiagent_prescreen/history
 git log --oneline                              # one commit per edit
 git revert <sha>                               # undo one, keep the rest
 ```
 
-`apply` verifies every `before` against the current source first, so a source
-the author has revised in the meantime produces a conflict rather than a
-scrambled file.
+(Until December 2026 there was also a standalone `review.html` and an
+`aiagent apply` command reading its decisions; the desk replaced both.)
 
 ## 4. Word submissions get Word tracked changes
 

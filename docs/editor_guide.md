@@ -15,10 +15,14 @@ Two things happen: a black window appears (leave it alone), and a browser
 window opens showing your papers. If the browser does not open by itself, copy
 the address from the black window into your browser.
 
-Put your name in the box at the top right. It goes on the letters you send and
-tells a colleague who worked on a paper. When you work from the chief editor's
-desk there is no name to type: your Indico account says who you are (see
-*Joining* below).
+The papers live on the chief editor's computer, and your desk works from it.
+The first time, the black window asks for two things the chief editor's page
+shows: **the address of the chief's desk** and **the join code**. Type them
+and press Return; your desk remembers them. There is no name to type: your
+Indico account says who you are (see *Joining* below).
+
+*Chief editor:* your desk is started differently, with `aiagent serve` (see
+*Setting it up* below).
 
 When you are done for the day, close the black window. Everything you have done
 is saved as you go — there is no "save" button to forget.
@@ -41,23 +45,6 @@ Every submission is one line. Six things per line:
 Click a line to open the paper. The buttons above the list filter it — **Still
 to do** is the useful one most days.
 
-### Who has each paper in Indico
-
-When the folder was pulled from Indico, a seventh column, **In Indico**, says
-who has each paper there: **You**, another editor's name, or **Not taken**.
-For the desk to know which papers are yours, type your name at the top exactly
-as Indico shows it — the box suggests the names it knows.
-
-Indico gives each paper to one editor, but the desk works on copies, so nothing
-here stops you opening a colleague's paper. Their lines are greyed out, the
-paper itself says who has it, and **Open the next paper** passes over them.
-**Yours** and **Not taken** above the list hide the rest. Take a paper in
-Indico before you start on it, so nobody else does.
-
-The list starts out as Indico was when the papers were pulled. **Check Indico
-now** asks Indico again — it only reads, and uses the token pasted into the
-desk's Indico box.
-
 ### Several editors, one conference
 
 The papers live on the chief editor's computer. Each editor runs the desk on
@@ -68,11 +55,12 @@ paper, works on a copy, and sends the work back.
 **Joining.** The chief's page has a box called **Editors on the network**
 with an address and a join code. Start your desk with them, e.g.
 
-    uv run python main.py --join 10.9.0.3:8770 --code vyq3-pt4d-8bew
+    uv run python main.py join 10.9.0.3:8770 --code vyq3-pt4d-8bew
 
 There is no folder to choose: your desk keeps the papers you take by itself.
-It remembers the address and code, so next time `uv run python main.py` (or
-double-clicking the launcher) is enough.
+(Double-clicking the launcher and typing them when it asks does the same.) It
+remembers the address and code, so next time `uv run python main.py`, or
+double-clicking the launcher, is enough.
 
 **Your Indico account (once), instead of a name.** Your page asks for your
 Indico token: in Indico, open *My profile → API tokens*, create a token with
@@ -222,13 +210,14 @@ desk, with its own settings in `~/.aiagent/editor`. Paste your Indico token
 into it once, as any editor does (it never uses the managing page's token, nor
 `INDICO_TOKEN` or the keyring on that computer). Like every editor, the chief
 must be a paper editor or an editing manager in Indico to take papers there.
-It closes when the managing desk closes. Started by hand instead (`uv run python main.py --join 127.0.0.1
+It closes when the managing desk closes. Started by hand instead (`uv run python main.py join 127.0.0.1
 --code …` on the chief's computer), it is the same desk, and **Edit papers**
 finds it.
 
 **Setting it up** (once):
 
-1. *The chief editor* starts the desk with `--manage` (add `--no-share` to
+1. *The chief editor* starts the desk with `uv run python main.py serve FOLDER
+   --event N` (add `--no-share` to
    keep the door to this computer, i.e. only their own editing desk) and
    connects their Indico account in the managing page (a token with the *full:everything* scope, so
    the desk can assign editors). Then, in the same box, switch on **Keep
@@ -386,6 +375,16 @@ What the right-hand side shows depends on the paper:
 Under each row: what is missing, any problem found, what was changed, and where
 values came from (Crossref, refs.jacow.org, …).
 
+A reference to another paper **of the conference being edited** is written as
+Appendix B's kind 3, "…, presented at IPAC’24, Nashville, TN, USA, May 2024,
+paper MOPC93, this conference." — whatever the author wrote ("unpublished",
+"in Proc. …, pp. …"), since its proceedings are not out yet. The desk knows the
+conference from the name of the folder holding the papers ("IPAC24",
+"NAPAC2026"); if that folder is named otherwise, start the desk with
+`AIAGENT_CONFERENCE="IPAC'24"` set. A reference the desk leaves as written still
+gets *et al.* put right: in italics, with no comma before it and the comma after
+the italics ("J. Butler \emph{et al.}, “Report …”").
+
 - **Accept** / **Keep as submitted** — as everywhere; **change** thinks again.
 - **Edit…** — write the reference yourself (the box starts from the suggestion).
   Your version replaces the whole reference, whatever was suggested; **Drop my
@@ -495,15 +494,23 @@ NAPAC2025 and HIAT2025, against what the editors did:
 | Suggestion | Editors made the same change |
 |---|---|
 | "Figure~\ref" in the middle of a sentence becomes "Fig.~\ref" | 4 times in 5 |
-| A subsection heading in Title Case ("Space-Charge Effects") | nearly always |
+| A subsection or third-level heading in Title Case ("Space-Charge Effects") | nearly always |
 | A full stop at the end of a figure caption | 9 times in 10 |
 | A table caption moved above its table (with its label) | every time |
+| A table caption in Title Case ("Main Beam Parameters"); a caption of several sentences is left alone | 2 times in 3 (IPAC24), 3 in 4 (NAPAC2025), 11 of 11 (HIAT2025) |
 | `\hline` rules replaced by booktabs (`\toprule`, `\midrule`, `\bottomrule`), vertical lines removed | NAPAC yes, HIAT no: your call |
 | `\eqref{…}` alone becomes "Eq.~\eqref{…}" ("Equation" to start a sentence) | every time |
 | A doubled word ("the the") or a missing space after a full stop | mostly missed by the editors |
 
 A table that needs both a moved caption and booktabs rules gets one card
-doing both: change its wording with **Modify…** if you want only one. Under
+doing both, and so does a moved caption that also needs Title Case: change its
+wording with **Modify…** if you want only one. A table caption's Title Case is
+offered word run by word run ("design, achieved", "beam parameters at the
+start"), so a unit inside the caption keeps its own card.
+
+On the title page, a US address in an affiliation loses its **ZIP code**
+("Upton, NY 11973, USA" → "Upton, NY, USA"); the editors did it for 62 of 62 at
+NAPAC2025 and 149 of 176 at IPAC24. LaTeX and Word alike. Under
 *Problems* the tool also reports a figure or table **the text never refers to**
 (it goes to the author), figure files **not named after the paper**
 (`MOP001_f1.png`), and the paper's tables ruled with `\hline`.
@@ -603,6 +610,8 @@ What the tool suggests in a Word paper's text, besides the references:
 | A full stop at the end of a figure caption | 41 times in 46 |
 | A doubled word ("the the") | 3 times in 3 |
 | A missing space after a full stop | none found |
+| A table caption in Title Case (IPAC24) | 52 times in 82 |
+| No ZIP code in a US affiliation (IPAC24) | 42 times in 78 |
 | A subsection heading in Title Case, a caption label "Figure 1:", units and citations | as before |
 
 Under *Problems* the tool reports a figure or table **the text never refers
@@ -620,6 +629,32 @@ plain text.
 
 ---
 
+## Studying a finished conference
+
+This is for improving the tool, not for editing: it opens a conference the
+editors have already finished, with each paper as its author sent it beside
+what the editors made of it.
+
+    uv run python main.py download ~/HIAT2025 --event 82
+    uv run python main.py study ~/HIAT2025
+
+The download is never changed: the desk's work goes in `HIAT2025.study`
+beside it. The desk is the one you know, without Indico or a name, plus:
+
+- **Edited by** and **Editors' tags** in the list;
+- **Measured against the editors**, above the list: how often the editors made
+  the change the tool suggests, per part of the paper and per check, and the
+  corrections they made most that the tool did not suggest;
+- **5. The editors' version** on each paper: every suggestion marked *made by
+  the editors too*, *the editors did something else*, or *not made*, what they
+  changed that nothing suggested, and their final PDF (**Show the editors' PDF
+  beside the source**).
+
+*Not made by the editors* does not mean wrong: editors are strict about titles,
+authors and references, and differ from one another in the running text.
+
+---
+
 ## Questions you might have
 
 **Can I break anything?**
@@ -631,11 +666,6 @@ No. Each paper keeps its own record, including whose name is on it. A paper
 taken from the chief's desk is yours until you finish it or give it back;
 nobody else can take it meanwhile (see *Several editors, one conference*).
 Take your papers in Indico so you do not both want the same one.
-
-**My name has gone from the box at the top.**
-Your name is kept on your computer rather than in the papers folder, so a
-desk that joined the chief's for the first time, or a new computer, asks
-again. Type it once more; it stays.
 
 **I closed the browser by accident.**
 Nothing is lost. Double-click the launcher again, or reload the page.

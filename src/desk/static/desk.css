@@ -510,3 +510,9 @@ kbd{font-family:var(--mono);font-size:.75rem;border:1px solid var(--rule);
       border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* Study mode (aiagent study) */
+.study .sub{margin:6px 0 4px}
+table.study-table td{padding:6px 10px;font-size:.86rem;vertical-align:top}
+table.study-table tbody tr{cursor:default}
+.tagpill{margin:0 4px 4px 0;font-size:.7rem}

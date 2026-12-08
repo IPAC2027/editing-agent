@@ -132,7 +132,7 @@ class EditingDesk:
         env = dict(os.environ)
         env[me_module.HOME_ENV] = str(self.home)
         args = self.command + [
-            "--join", f"127.0.0.1:{self.door.port}", "--code", self.door.code,
+            "join", f"127.0.0.1:{self.door.port}", "--code", self.door.code,
             "--port", str(_free_port(self.port)), "--no-open", "--with-chief",
             *self.extra_args]
         with open(self.home / LOG_FILE, "w", encoding="utf-8") as log:

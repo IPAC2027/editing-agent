@@ -37,6 +37,25 @@ _DEPARTMENT = re.compile(r"\b(?:Dept|Department|Faculty|School of|Div|Division|"
 
 
 def classify(p: Parsed, *, record_type: str = "") -> str:
+    """The reference's kind; a paper of the conference being edited is kind 3.
+
+    A reference to another paper of the current conference
+    (:func:`src.annexb.conferences.is_current`) is "…, paper MOAB01, this
+    conference." whatever the author wrote: its proceedings are not out yet, so
+    it can be neither "in Proc. …, pp. …" nor "unpublished".
+    """
+    from src.annexb.conferences import is_current
+
+    kind = _classify(p, record_type=record_type)
+    if kind in ("conference", "conference_unpublished") and is_current(
+            p.ref.conference or p.ref.proceedings):
+        p.ref.put("status", "this conference", "text")
+        p.cues.add("this conference")
+        return "conference_current"
+    return kind
+
+
+def _classify(p: Parsed, *, record_type: str = "") -> str:
     r, cues = p.ref, p.cues
     journalish = bool(r.journal_written or "journal-numbers" in cues or r.volume)
     if r.status == "private":

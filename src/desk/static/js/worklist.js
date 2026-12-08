@@ -11,12 +11,6 @@ const FILTERS = [
   ["in_review","In progress"], ["aside","Set aside"], ["done","Finished"],
 ];
 
-/* Who holds each paper in Indico; shown only for a conference pulled from it. */
-const WHOSE = [
-  ["any","Everyone's"], ["you","Yours"], ["nobody","Not taken"],
-  ["other","Taken by others"],
-];
-
 function matchesStatus(p, f=S.filter){
   if(f==="all") return true;
   // A paper set aside for the author is not "to do" until the wait is over.
@@ -25,11 +19,7 @@ function matchesStatus(p, f=S.filter){
   return p.status===f;
 }
 
-function matchesWhose(p, w=S.whose){
-  return w==="any" || (p.indico && p.indico.holder===w);
-}
-
-function matchesFilter(p){ return matchesStatus(p) && matchesWhose(p); }
+function matchesFilter(p){ return matchesStatus(p); }
 
 const theirs = (p) => !!(p && p.indico && p.indico.holder==="other");
 
@@ -45,47 +35,6 @@ function verdictPill(ta, short){
   const text = ta.status==="waiting" && ta.deadline && short
     ? "Waiting until "+whenText(ta.deadline) : ta.status_word;
   return el("span","pill ta-"+ta.status, (passed ? "✓ " : "")+text);
-}
-
-function heldNotice(ind){
-  // An editor working from the chief's desk never deals with Indico: the
-  // chief's desk keeps it in step.
-  if(!ind || S.pool) return null;
-  const box = el("div","held "+ind.holder);
-  box.appendChild(el("b",null,
-    ind.holder==="you" ? "This paper is yours in Indico."
-    : ind.holder==="other" ? ind.editor+" has this paper in Indico."
-    : "No editor has taken this paper in Indico yet."));
-  if(S.pool && ind.holder!=="you"){
-    // Joined to the chief's desk: taking the paper there reserved it among
-    // the editors, but nothing is written to Indico.
-    if(ind.holder==="nobody") box.firstChild.textContent =
-      "Indico does not show an editor for this paper yet.";
-    box.appendChild(el("span",null, ind.holder==="nobody"
-      ? "Taking it here reserves it among the editors on the chief editor's desk; "
-        +"the desk does not write to Indico. Assign yourself in Indico too (Open in "
-        +"Indico ↗), or ask the chief editor to."
-      : "The chief editor's desk gave it to you here. Check with the chief editor "
-        +"which of you answers the author."));
-  } else if(ind.holder==="other"){
-    box.appendChild(el("span",null,"Your work here is not sent to Indico. Check "
-      +"with them before you spend time on it."));
-    if(!S.papers.some(x=>x.indico && x.indico.holder==="you"))
-      box.appendChild(el("span",null,"If that is you, type your name at the top "
-        +"exactly as Indico shows it."));
-  } else if(ind.holder==="nobody"){
-    box.appendChild(el("span",null,"Take it in Indico before you start, so nobody "
-      +"else works on it too."));
-  }
-  box.appendChild(el("span","tiny muted",
-    (ind.source==="indico" ? "Checked with Indico " : "As recorded when the papers were pulled, ")
-    + whenText(ind.as_of)));
-  if(ind.url){
-    const a = el("a",null,"Open in Indico ↗");
-    a.href = ind.url; a.target = "_blank"; a.rel = "noopener noreferrer";
-    box.appendChild(a);
-  }
-  return box;
 }
 
 async function checkIndico(btn){
@@ -193,9 +142,13 @@ function renderWorklist(){
 
   const head = el("div","wl-head");
   const left = el("div"); left.style.flex="1 1 300px";
-  left.appendChild(el("h1", null, S.chief ? "Managing the conference" : "Papers to review"));
+  left.appendChild(el("h1", null, S.chief ? "Managing the conference"
+    : S.study ? "Studying "+S.study.conference : "Papers to review"));
   left.appendChild(el("p","sub",
-    S.chief ? (total ? "Download and prepare the papers, and follow the editors' work. "
+    S.study ? "Each paper as its author sent it, prepared by the agent, beside what the "
+              +"editors made of it. Nothing here is sent anywhere, and the download itself "
+              +"is never changed: the work is kept in "+S.study.workspace+"."
+    : S.chief ? (total ? "Download and prepare the papers, and follow the editors' work. "
                        +"Papers are not edited here: Edit papers opens your own "
                        +"editing desk, which takes papers like any editor's."
                      : "Nothing downloaded yet: the papers come from Indico, below.")
@@ -227,6 +180,7 @@ function renderWorklist(){
   if(S.chief) host.appendChild(chiefPanel());
   if(S.sharing) host.appendChild(sharingPanel());
   if(S.pool) host.appendChild(poolPanel());
+  if(S.study) host.appendChild(studyPanel());
 
   if(unprepared && !S.pool){
     const box = el("div","card pad"); box.style.marginBottom="18px";
@@ -247,42 +201,13 @@ function renderWorklist(){
 
   const filters = el("div","filters");
   FILTERS.forEach(([key,label])=>{
-    const n = S.papers.filter(p=>matchesWhose(p) && matchesStatus(p,key)).length;
+    const n = S.papers.filter(p=>matchesStatus(p,key)).length;
     const b = el("button",null,label+(n?" ("+n+")":""));
     b.setAttribute("aria-pressed", S.filter===key ? "true":"false");
     b.onclick = () => { S.filter=key; renderWorklist(); };
     filters.appendChild(b);
   });
   host.appendChild(filters);
-
-  if(S.indico && !S.pool){
-    const whose = el("div","filters");
-    WHOSE.forEach(([key,label])=>{
-      const n = S.papers.filter(p=>matchesStatus(p) && matchesWhose(p,key)).length;
-      const b = el("button",null,label+(n?" ("+n+")":""));
-      b.setAttribute("aria-pressed", S.whose===key ? "true":"false");
-      b.onclick = () => { S.whose=key; renderWorklist(); };
-      whose.appendChild(b);
-    });
-    host.appendChild(whose);
-
-    const info = el("div","wl-indico");
-    info.appendChild(el("span",null,"Who has each paper in Indico: "
-      + (S.indico.source==="indico" ? "checked "+whenText(S.indico.as_of)
-         : "as recorded when the papers were pulled, "+whenText(S.indico.as_of))));
-    const chk = el("button",null,S.pool ? "Update from the chief's desk" : "Check Indico now");
-    chk.onclick = () => checkIndico(chk);
-    info.appendChild(chk);
-    if(!S.editor){
-      info.appendChild(el("span","muted", S.pool
-        ? "Connect your Indico account above to see which papers are yours."
-        : "Type your name at the top, as Indico shows it, to see which papers are yours."));
-    } else if(!S.papers.some(p=>p.indico && p.indico.holder==="you")){
-      info.appendChild(el("span","muted","No paper here is held by “"+S.editor
-        +"” in Indico. If you have taken some, type your name exactly as Indico shows it."));
-    }
-    host.appendChild(info);
-  }
 
   const rows = S.papers.filter(matchesFilter);
   if(!rows.length){
@@ -296,7 +221,7 @@ function renderWorklist(){
   const thead = el("thead");
   const htr = el("tr");
   const numeric = ["To decide","Must fix","Your notes"];
-  ["Paper","Title","Status"].concat(S.indico && !S.pool ? ["In Indico"] : [],
+  ["Paper","Title","Status"].concat(S.study ? ["Edited by","Editors' tags"] : [],
                                      S.indico ? ["Title & authors"] : [],
                                      numeric, [""])
     .forEach(h=>{ const th=el("th",null,h);
@@ -334,7 +259,7 @@ function renderWorklist(){
       if(p.claim.since) cp.title = "Since "+whenText(p.claim.since)
         +(p.claim.machine ? " on "+p.claim.machine : "")
         +(p.received_at ? " · last sent here "+whenText(p.received_at) : "");
-      if(!S.pool) c3.appendChild(cp);
+      if(!S.pool && !S.study) c3.appendChild(cp);
     }
     if(p.sync){
       const s = p.sync;
@@ -348,15 +273,15 @@ function renderWorklist(){
     }
     tr.appendChild(c3);
 
-    if(S.indico && !S.pool){
-      const c4 = el("td"); const ind = p.indico;
-      if(ind){
-        const pill = el("span","pill who-"+ind.holder,
-          ind.holder==="you" ? "You" : ind.holder==="other" ? ind.editor : "Not taken");
-        if(ind.state) pill.title = "Indico: "+ind.state.replace(/_/g," ");
-        c4.appendChild(pill);
+    if(S.study){
+      const c4 = el("td","tiny"); c4.textContent = p.edited_by || "";
+      if(p.comparable===false){
+        c4.appendChild(el("div","muted","nothing to compare: "+(p.why_not||"")));
       }
       tr.appendChild(c4);
+      const c4b = el("td");
+      (p.editors_tags||[]).forEach(t=>c4b.appendChild(el("span","pill st-info tagpill",t)));
+      tr.appendChild(c4b);
     }
     if(S.indico){
       const c5 = el("td"); const ta = p.title_authors;

@@ -140,3 +140,35 @@ def test_the_title_is_one_suggestion_and_given_names_become_initials():
     assert {(f.check_id, f.after) for f in authors} == {("WORD-AUTH-02", ", "), ("FMT-AUTH-01", "M.")}
     assert not [f for f in _author_fixes(_Para(1, "Zhang Wei, A. Alpha", "Author", True))
                 if f.check_id == "FMT-AUTH-01"]
+
+
+
+def _fixes(tmp_path, paragraphs):
+    from src.autofix.word_body_fixes import body_fixes
+    d = docx.Document()
+    for text, style in paragraphs:
+        d.add_paragraph(text, style=style) if style else d.add_paragraph(text)
+    path = tmp_path / "P.docx"
+    d.save(str(path))
+    fixes, _, _ = body_fixes(path)
+    return fixes
+
+
+def test_a_table_caption_is_put_in_title_case_a_figure_caption_is_not(tmp_path):
+    fixes = _fixes(tmp_path, [("A Title", "Title"), ("A. Alpha", None), ("Abstract", None),
+                              ("Text.", None),
+                              ("Table 1: Specification of the treatment machine", None),
+                              ("Table 2: Parameters. Both planes are shown.", None),
+                              ("Figure 1: The layout of the machine.", None)])
+    cased = [(f.before, f.after) for f in fixes if f.check_id == "WORD-CAP-04"]
+    assert cased == [("treatment machine", "Treatment Machine")]
+    assert all(f.tier == "suggest" for f in fixes if f.check_id == "WORD-CAP-04")
+
+
+def test_the_zip_code_leaves_a_us_affiliation(tmp_path):
+    fixes = _fixes(tmp_path, [("A Title", "Title"),
+                              ("A. Alpha, Jefferson Lab, Newport News, VA 23606, USA", None),
+                              ("B. Beta, DESY, 22607 Hamburg, Germany", None),
+                              ("Abstract", None), ("We used 12345 USA units.", None)])
+    zips = [(f.before, f.after) for f in fixes if f.check_id == "FMT-AFF-01"]
+    assert zips == [(" 23606, ", ", ")]
