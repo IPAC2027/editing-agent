@@ -354,6 +354,16 @@ def _quoted(m: _Masked, ref: Ref, p: Parsed) -> bool:
         m.take(o, c)
         # "Title," (comma inside the quotes) or "Title", — the comma is punctuation either way
         before = m.text[:o]
+        # "…, Example National Laboratory, Example Town, CA (United States), “Title”":
+        # the place of the last author, not a name
+        place = re.search(r",\s*([A-Z][\w'’\-]+(?:\s+[A-Z][\w'’\-]+){0,2}),\s*([A-Z]{2})\s*"
+                          r"(?:\(([^()]*)\))?[\s,]*$", before)
+        if place and places.state(place.group(2)):
+            ref.put("city", place.group(1), "text")
+            ref.put("state", place.group(2), "text")
+            if places.country(place.group(3) or ""):
+                ref.put("country", place.group(3).strip(), "text")
+            before = before[:place.start()]
         names, et_al, ok = parse_authors(before) if before.strip(" ,.;:\x00") else ([], False, True)
         names_ok = ok and (bool(names) or not before.strip(" ,.;:"))
         if before.strip(" ,.;:") and not names:
@@ -855,6 +865,28 @@ def _numbers(m: _Masked, ref: Ref, p: Parsed) -> None:
                 m.take(start, match.end())
                 p.cues.add("editors")
     view = m.view()
+    # "Title, ed. by A. Lindqvist, B. Okonkwo, Example Press" / "edited by J. Smith and K. Doe"
+    match = None if ref.editors else re.search(
+        r",?\s*\b(?:[Ee]ds?\.|[Ee]dited)\s+[Bb]y\s+", view)
+    if match:
+        names_text, end = [], match.end()
+        for tok in re.finditer(r"[^,;\x00]+", view[match.end():]):
+            parts = [x.strip() for x in re.split(r"\s+and\s+",
+                                                  re.sub(r"^\s*and\s+", "", tok.group(0)))]
+            if not parts or not all(x and _plausible_author(x, full_names_ok=True)
+                                    and not _PUBLISHER_RE.search(x) for x in parts):
+                break
+            names_text.extend(parts)
+            end = match.end() + tok.end()
+            if view[end:end + 1] != ",":
+                break
+        names, _, ok = parse_authors(", ".join(names_text)) if names_text else ([], "", False)
+        if names and ok:
+            ref.editors = names
+            ref.source["editors"] = "text"
+            m.take(match.start(), end)
+            p.cues.add("editors")
+    view = m.view()
     pub = _PUBLISHER_RE.search(view)
     if pub and not ref.publisher:
         a = max(view.rfind(",", 0, pub.start()), view.rfind(":", 0, pub.start()),
@@ -906,6 +938,8 @@ def _journal_numbers(m: _Masked, ref: Ref, p: Parsed) -> None:
         if not journal or conferences.label_in(journal) or re.match(r"(?:in\s+)?Proc", journal) \
                 or re.fullmatch(_MONTH + r"\.?", journal):
             continue
+        if re.search(r"(?:^|[\s,])" + _MONTH + r"\.?$", journal, re.IGNORECASE):
+            continue                  # "…, september 19, 2018" is a date, not volume and page
         ref.put("journal_written", journal, "text")
         if not ref.volume:
             ref.put("volume", match.group("v"), "text")

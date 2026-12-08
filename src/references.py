@@ -672,6 +672,7 @@ def screen_reference(raw: str, *, label: str = "", line: int | None = None,
     outcome.missing = list(result.missing)
     if result.text and not result.conforms and result.text.strip() != plain:
         outcome.after = result.text
+        outcome.declared = _annexb_declared(plain, result)
         outcome.latex = result.latex
         outcome.tier = Tier.SUGGEST
         outcome.message = f"{label}: {result.summary()}"
@@ -694,6 +695,51 @@ def screen_reference(raw: str, *, label: str = "", line: int | None = None,
             check_id=problem.code, severity=severity.get(problem.severity, Severity.INFO),
             line=line, message=f"{label}: {problem.message}", original=plain[:240]))
     return outcome
+
+
+def _written_span(original: str, written: str) -> str:
+    """Where the author wrote *written* in *original*: verbatim, or word by word
+    with each word shortened or spelt out ("Nucl. Instrum. Meth." for "...Methods")."""
+    if not written:
+        return ""
+    if written in original:
+        return written
+    words = re.findall(r"[^\W\d_]+|\d+", written)
+    if not words:
+        return ""
+    loose = r"[\s.,~]*".join(
+        re.escape(w[:3]) + r"[^\W\d_]*\.?" if w[:1].isalpha() and len(w) > 2 else re.escape(w)
+        for w in words)
+    match = re.search(loose, original, re.IGNORECASE)
+    return match.group(0).strip() if match else ""
+
+
+def _annexb_declared(original: str, result: Any) -> dict:
+    """What the Appendix B engine changed on purpose, for the damage check
+    (:func:`check_rewrite`): the journal it abbreviated, the proceedings title it
+    replaced with the conference's label, and what it left out and named on the
+    editor's card. Everything else must survive the rewrite."""
+    r, raw = result.ref, result.raw
+    subs: list[tuple[str, str]] = []
+    if raw is not None and r.journal:
+        written = _written_span(original, raw.journal_written)
+        if written and written != r.journal:
+            subs.append((written, r.journal))
+    if raw is not None and r.conference and raw.proceedings:
+        written = _written_span(original, raw.proceedings)
+        if written:
+            subs.append((written, "Proc. " + r.conference))
+    by = re.search(r"\b(?:eds?\.|edited)\s+by\b", original, re.IGNORECASE) if r.editors else None
+    if by:
+        subs.append((by.group(0), "Ed." if len(r.editors) == 1 else "Eds."))
+    removals = [result.dropped] if result.dropped else []
+    for name, marker in (("volume", "vol."), ("issue", "no."), ("pages", "pp. p.")):
+        if f"{name} “" in result.dropped:
+            removals.append(marker)
+    for name in ("city", "state", "country"):
+        if raw is not None and getattr(raw, name) and f"{name} “" in result.dropped:
+            removals.append(getattr(raw, name))   # as written: "United States" for "USA"
+    return {"allowed_substitutions": subs, "allowed_additions": [], "allowed_removals": removals}
 
 
 def _screen_reference(raw: str, *, label: str = "", line: int | None = None,

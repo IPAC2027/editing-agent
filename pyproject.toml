@@ -33,6 +33,9 @@ dev = [
 aiagent = "main:main"
 
 [tool.pytest.ini_options]
+# Only the agent's tests. CI checks the formatter repository out into _formatter/
+# for its shared bibliography; its own tests run from that repository's root.
+testpaths = ["tests"]
 markers = [
     "network: test that requires external network access",
 ]

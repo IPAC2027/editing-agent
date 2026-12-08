@@ -602,7 +602,8 @@ def test_a_token_is_checked_with_indico_and_kept_privately(tmp_path, monkeypatch
                     "source": "page"}
     path = account.token_path()
     assert path.read_text() == "indico-token-abcdefghijklmnop"
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    if os.name != "nt":                # Windows has no owner-only mode bits
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert load_token() == "indico-token-abcdefghijklmnop"
     assert me_module.load_settings()["editor"] == "Ling Wang"      # name filled in
     assert "indico-token" not in json.dumps(me_module.load_settings())

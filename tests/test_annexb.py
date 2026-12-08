@@ -511,3 +511,45 @@ def test_the_conference_comes_from_the_setting_the_index_or_the_folders(tmp_path
     assert conferences.conference_of(unnamed) == conferences.Label("LINAC", "2026")
     monkeypatch.setenv(conferences.CONFERENCE_ENV, "HIAT'25")
     assert conferences.conference_of(unnamed) == conferences.Label("HIAT", "2025")
+
+
+# ---------------------------------------------------------------------------
+# Readings the shared bibliography caught (tests/test_shared_bibliography.py)
+# ---------------------------------------------------------------------------
+
+def test_a_book_edited_by_names_after_the_title_has_editors_not_missing_authors():
+    out = offline("Beam Optics and Lattice Design, ed. By A. Lindqvist, B. Okonkwo, "
+                  "Example Press, 2003.")
+    assert out.category == "book"
+    assert [n.family for n in out.ref.editors] == ["Lindqvist", "Okonkwo"]
+    assert out.text == ("Beam Optics and Lattice Design, A. Lindqvist and B. Okonkwo, Eds. "
+                        "Example Press, 2003.")
+    assert "authors" not in out.missing
+    out = offline("Beam Optics, edited by John Smith, Springer, Berlin, Germany, 2003.")
+    assert out.text == "Beam Optics, J. Smith, Ed. Berlin, Germany: Springer, 2003."
+
+
+def test_a_month_and_day_are_a_date_not_a_volume_and_page():
+    out = offline('O. Nwachukwu, "Undulators for the upgrade, seminar, example laboratory, '
+                  'september 19, 2018. https://example.org/seminars/2018-09-19.pdf"')
+    assert "vol." not in (out.text or "") and out.ref.volume == ""
+
+
+def test_a_place_before_a_quoted_title_is_a_place_and_is_named_when_left_out():
+    out = offline('K. Dubois and Example National Laboratory, Example Town, CA (United States), '
+                  '"Example light source II conceptual design report", 978, 2011. '
+                  'doi:10.5555/example.0008')
+    assert [n.plain() for n in out.ref.authors] == ["K. Dubois", "Example National Laboratory"]
+    assert (out.ref.city, out.ref.state) == ("Example Town", "CA")
+    assert "Town" not in (out.text or "")
+    assert "city “Example Town”" in out.dropped and "state “CA”" in out.dropped
+
+
+def test_the_damage_check_is_told_what_the_engine_changed_on_purpose():
+    raw = ('I.-J. Ferreira, "Coherence properties of synchrotron radiation", '
+           'Nucl. Instrum. Meth. Phys. Res. A, vol. 246, p. 71, 1986.')
+    result = references.screen_reference(raw, offline=True)
+    assert result.after and "Nucl. Instrum. Methods Phys. Res. A" in result.after
+    assert ("Nucl. Instrum. Meth. Phys. Res. A", "Nucl. Instrum. Methods Phys. Res. A") in \
+        result.declared["allowed_substitutions"]
+    assert references.check_rewrite(raw, result.after, **result.declared).ok

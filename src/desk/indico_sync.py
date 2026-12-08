@@ -111,7 +111,7 @@ class IndicoSync:
         """
         with self._editors_lock:
             when, found = self._editors
-            if time.time() - when > fresh_for:
+            if time.time() - when >= fresh_for:   # >=: Windows' clock ticks in ~15 ms steps
                 found = self.event.client().editors()
                 self._editors = (time.time(), found)
             return found

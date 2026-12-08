@@ -86,7 +86,7 @@ def test_check_indico_now_sends_only_gets(tmp_path: Path, monkeypatch):
 
 
 def test_only_the_chiefs_sync_uses_the_assignment_writer():
-    users = sorted(str(path.relative_to(ROOT)) for path in _sources()
+    users = sorted(path.relative_to(ROOT).as_posix() for path in _sources()
                    if "AssignmentWriter" in path.read_text(encoding="utf-8"))
     assert users == ["src/desk/indico_sync.py", "src/indico_client/assign.py"]
 

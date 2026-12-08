@@ -131,6 +131,9 @@ class EditingDesk:
         self.home.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
         env[me_module.HOME_ENV] = str(self.home)
+        # Its output goes to a UTF-8 log; on Windows Python would otherwise write the
+        # console code page (cp1252) and stop at the first “ or ’ it prints.
+        env["PYTHONIOENCODING"] = "utf-8"
         args = self.command + [
             "join", f"127.0.0.1:{self.door.port}", "--code", self.door.code,
             "--port", str(_free_port(self.port)), "--no-open", "--with-chief",

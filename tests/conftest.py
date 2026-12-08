@@ -45,6 +45,22 @@ def _no_doi_registries(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_class_download(monkeypatch: pytest.MonkeyPatch):
+    """The JACoW class files are not downloaded during tests.
+
+    assets/jacow/*.cls is not in git, so on a clean checkout (CI) the PDF build
+    would fetch them from GitHub. Here a missing file is a failed build instead,
+    as on a machine without the network; a developer's cached copy is still used.
+    """
+    from src.assets import cls_manager
+
+    def _offline(url, dest):
+        raise RuntimeError(f"the test suite does not download {dest.name}")
+
+    monkeypatch.setattr(cls_manager, "_download", _offline)
+
+
+@pytest.fixture(autouse=True)
 def _offline(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
     """No test may open a connection off this machine — above all not to a live
     Indico, where the editor's token is their whole account.

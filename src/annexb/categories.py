@@ -381,6 +381,8 @@ def missing(r: Ref) -> list[str]:
             continue
         if name == "book" and r.category == "book" and (r.book or r.title):
             continue
+        if name == "authors" and r.category == "book" and r.editors:
+            continue                  # an edited book: its editors stand where authors do
         if name == "month" and r.category == "patent":
             continue
         if name in ("patent", "year") and r.status == "pending" and r.category == "patent":

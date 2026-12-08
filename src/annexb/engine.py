@@ -185,10 +185,12 @@ def _dropped(p: Parsed, r: Ref) -> list[str]:
     shown = PRINTS.get(r.category, set())
     for name in ("url", "issue", "paper_id", "journal", "arxiv", "edition", "editors",
                  "publisher", "institution", "department", "organization", "report",
-                 "volume", "pages", "month", "day", "proceedings"):
+                 "volume", "pages", "month", "day", "proceedings", "city", "state", "country"):
         value = getattr(r, name)
         if not value or name in shown:
             continue
+        if name in ("city", "state", "country") and r.source.get(name) != "text":
+            continue                  # filled in from a known institution, not written
         if name == "arxiv" and r.doi:
             continue
         if name == "journal" and r.category == "submitted":

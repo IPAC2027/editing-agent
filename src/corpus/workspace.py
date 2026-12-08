@@ -100,6 +100,8 @@ def _clonefile_macos(source: Path, target: Path) -> bool:
 
 
 def _reflink_linux(source: Path, target: Path) -> bool:
+    if sys.platform == "win32":
+        return False                  # no fcntl on Windows (and pyright checks it there)
     import fcntl
 
     ficlone = 0x40049409

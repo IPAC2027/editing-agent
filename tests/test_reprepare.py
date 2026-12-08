@@ -100,12 +100,14 @@ def test_a_decision_whose_suggestion_is_gone_is_dropped_and_reported(paper_folde
 
 
 def test_the_report_says_which_version_prepared_it(paper_folder: Path):
-    report = json.loads((paper_folder / "aiagent_prescreen" / "report.json").read_text())
+    report = json.loads((paper_folder / "aiagent_prescreen" / "report.json")
+                        .read_text(encoding="utf-8"))
     assert report["prepared_by"] == preparation_build()
     row = next(r for r in worklist(paper_folder.parent) if r.paper_id == "AAA001")
     assert row.outdated is False
     report["prepared_by"] = "older"
-    (paper_folder / "aiagent_prescreen" / "report.json").write_text(json.dumps(report))
+    (paper_folder / "aiagent_prescreen" / "report.json").write_text(json.dumps(report),
+                                                                 encoding="utf-8")
     row = next(r for r in worklist(paper_folder.parent) if r.paper_id == "AAA001")
     assert row.outdated is True
 

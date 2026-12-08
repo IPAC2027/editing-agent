@@ -91,6 +91,8 @@ def _classify(p: Parsed, *, record_type: str = "") -> str:
         return "manual"
     if r.report:
         return "report" if (r.authors and p.title_quoted) else "technical_report"
+    if r.editors and not r.authors and not p.title_quoted and not _in_chunk(p):
+        return "book"                 # a whole edited book: "Title, ed. by A. Alpha, Press"
     if r.editors or (p.title_quoted and _in_chunk(p) and (r.publisher or r.year)):
         return "book_chapter"
     if r.publisher or r.edition:
