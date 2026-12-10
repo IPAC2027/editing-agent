@@ -82,14 +82,14 @@ class StructuralPlan(BaseModel):
 
 def _entry_blocks(source: str) -> tuple[list[tuple[str, int, int]], int, int] | None:
     r"""``([(key, start, end)], region_start, region_end)`` for the entry list."""
-    block = re.search(
-        r"\\begin\{thebibliography\}.*?\\end\{thebibliography\}", source, re.DOTALL
-    )
-    if not block:
+    from src.autofix.latex_edits import bibliography_bounds, in_comment
+    bounds = bibliography_bounds(source)
+    if not bounds:
         return None
-    block_start, block_end = block.span()
-    end_tag = source.rfind(r"\end{thebibliography}", block_start, block_end)
-    matches = list(_BIBITEM_RE.finditer(source, block_start, block_end))
+    block_start, end_tag, _ = bounds
+    # a \bibitem the author commented out is no entry: it stays with the one before it
+    matches = [m for m in _BIBITEM_RE.finditer(source, block_start, end_tag)
+               if not in_comment(source, m.start())]
     if len(matches) < 2:
         return None
     entries: list[tuple[str, int, int]] = []

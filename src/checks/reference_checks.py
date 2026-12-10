@@ -132,11 +132,12 @@ def check_citation_links(paper: Paper) -> None:
 
 
 # ---------------------------------------------------------------------------
-# REF-SEC-01 — REFERENCES section exists
+# REF-SEC-01 — REFERENCES section exists; REF-SEC-02 — and is closed
 # ---------------------------------------------------------------------------
 
 def check_reference_section(paper: Paper) -> None:
-    """REF-SEC-01: a REFERENCES section (or \\printbibliography) must be present."""
+    """REF-SEC-01: a REFERENCES section (or \\printbibliography) must be present.
+    REF-SEC-02: a \\begin{thebibliography} must have its \\end{thebibliography}."""
     pt = _pt(paper)
     if not pt:
         return
@@ -144,6 +145,16 @@ def check_reference_section(paper: Paper) -> None:
         _add(paper, "REF-SEC-01", Severity.ERROR,
              "No bibliography section found. Expected either "
              "\\begin{thebibliography} or \\printbibliography.")
+    if pt.bibliography_unclosed_line is not None:
+        # REF-SEC-02 (WEPS82): LaTeX stops at \end{document} with an error; the
+        # entries are still read, up to \end{document}.
+        _add(paper, "REF-SEC-02", Severity.ERROR,
+             "\\begin{thebibliography} has no \\end{thebibliography}, so the paper does "
+             "not compile. Add \\end{thebibliography} after the last \\bibitem, before "
+             "\\end{document}.",
+             line=pt.bibliography_unclosed_line,
+             original="\\begin{thebibliography}",
+             suggested="\\end{thebibliography}")
 
 
 # ---------------------------------------------------------------------------
@@ -685,7 +696,8 @@ def _jacow_conference_tag(directory: str) -> str | None:
     match = _CONF_DIR_RE.match(directory.strip())
     if not match:
         return None  # legacy code such as "p05" — no DOI can be derived
-    return f"{match.group(1).upper()}{match.group(2)}"
+    from src.annexb.conferences import jacow_series   # eeFACT2016: JACoW's capitals
+    return f"{jacow_series(match.group(1), match.group(2))}{match.group(2)}"
 
 
 def _url_to_doi_direct(url: str) -> tuple[str | None, bool]:

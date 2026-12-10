@@ -81,12 +81,46 @@ def _blocked(spans: list[tuple[int, int]], start: int, end: int) -> bool:
     return False
 
 
+_BEGIN_BIB_RE = re.compile(r"\\begin\s*\{thebibliography\}")
+_END_BIB_RE = re.compile(r"\\end\s*\{thebibliography\}")
+_END_DOCUMENT_RE = re.compile(r"\\end\s*\{document\}")
+
+
+def in_comment(source: str, at: int) -> bool:
+    """Whether position *at* is inside a LaTeX comment (an unescaped % earlier on its line)."""
+    line_start = source.rfind("\n", 0, at) + 1
+    return bool(re.search(r"(?<!\\)%", source[line_start:at]))
+
+
+def _live(pattern: re.Pattern[str], source: str, pos: int) -> re.Match[str] | None:
+    return next((m for m in pattern.finditer(source, pos) if not in_comment(source, m.start())),
+                None)
+
+
+def bibliography_bounds(source: str) -> tuple[int, int, int] | None:
+    r"""``(start, end of the list, end)`` of the ``thebibliography`` environment LaTeX reads.
+
+    The list ends where ``\end{thebibliography}`` begins; *end* is after it.  A
+    commented-out copy of the environment (the template's, which authors keep
+    above their own list: MOPC06, TUPC53) is not it.  Without
+    ``\end{thebibliography}`` (WEPS82; LaTeX stops with an error) the list runs
+    to ``\end{document}``, or to the end of the file, so its entries are still read.
+    """
+    begin = _live(_BEGIN_BIB_RE, source, 0)
+    if begin is None:
+        return None
+    end = _live(_END_BIB_RE, source, begin.end())
+    if end is not None:
+        return begin.start(), end.start(), end.end()
+    document = _live(_END_DOCUMENT_RE, source, begin.end())
+    stop = document.start() if document is not None else len(source)
+    return begin.start(), stop, stop
+
+
 def bibliography_span(source: str) -> tuple[int, int] | None:
-    """Span of the ``thebibliography`` environment, if there is one."""
-    match = re.search(
-        r"\\begin\{thebibliography\}.*?\\end\{thebibliography\}", source, re.DOTALL
-    )
-    return match.span() if match else None
+    """Span of the ``thebibliography`` environment LaTeX reads, if there is one."""
+    bounds = bibliography_bounds(source)
+    return (bounds[0], bounds[2]) if bounds else None
 
 
 # ---------------------------------------------------------------------------
@@ -195,9 +229,9 @@ def unit_edits(source: str, file: str = "") -> list[Edit]:
     # Reference entries are rewritten whole by the reference engine; a unit
     # edit inside one would overlap that rewrite and, being narrower, win —
     # losing the reference fix ("in Proc. … unpublished" → "presented at").
-    bib = re.search(r"\\begin\{thebibliography\}.*?\\end\{thebibliography\}", source, re.DOTALL)
+    bib = bibliography_span(source)
     for match in _NUMBER_UNIT_RE.finditer(source):
-        if bib and bib.start() <= match.start() < bib.end():
+        if bib and bib[0] <= match.start() < bib[1]:
             continue
         if _blocked(spans, *match.span()):
             continue

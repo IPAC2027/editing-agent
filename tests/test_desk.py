@@ -81,6 +81,7 @@ def test_every_check_the_agent_emits_has_plain_english():
         "FMT-UNIT-01", "FMT-UNIT-02", "FMT-AUTH-01", "FMT-TITLE-02",
         "FMT-TITLE-03", "FMT-REF-01", "DOI-FMT-01", "DOI-FMT-02", "DOI-FMT-03",
         "REF-PAGES-01", "REF-NUM-01", "REF-NUM-02", "REF-SEC-01",
+        "REF-SEC-02",
         "CITE-BRACKET-01", "CITE-SPACE-01", "CITE-LINK-01", "AUTH-02",
         "URL-AS-DOI-01", "DOI-MISSING-01", "FIG-MISSING-01", "FIG-ARCHIVE-01",
         "BIB-MISSING-01", "BIB-PARSE-01", "BIB-EDIT-01",

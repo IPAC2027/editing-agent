@@ -54,6 +54,7 @@ This is the **most important** module. Errors here affect every reader.
 | Check ID      | Description |
 |---------------|-------------|
 | REF-SEC-01    | A section titled `REFERENCES` must exist. |
+| REF-SEC-02    | `\begin{thebibliography}` must have its `\end{thebibliography}`. |
 | REF-NUM-01    | Each entry must begin with `[n]`. |
 | REF-NUM-02    | Numbers must be consecutive starting at 1. |
 | REF-NUM-03    | When re-ordering, renumber both the list and all in-text citations atomically. |

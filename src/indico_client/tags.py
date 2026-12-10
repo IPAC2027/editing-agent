@@ -126,6 +126,7 @@ CHECK_TO_TAG: dict[str, str] = {
     "REF-PAGES-01": "TC06",
     "REF-NUM-01": "TC06",
     "REF-SEC-01": "TC06",
+    "REF-SEC-02": "TC06",
     "REF-NUM-02": "TC06",
     "CITE-BRACKET-01": "TC06",
     "CITE-SPACE-01": "TC06",

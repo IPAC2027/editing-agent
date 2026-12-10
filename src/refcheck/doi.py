@@ -30,6 +30,7 @@ from __future__ import annotations
 from typing import Any
 import logging
 import difflib
+import html
 import json
 import os
 import re
@@ -63,7 +64,8 @@ def clean(doi: str) -> str:
     doi = re.sub(r",\s*[A-Za-z]+$", "", doi)             # "…07622,journal"
     doi = re.sub(r"/(?:pdf|full|abstract|meta)$", "", doi, flags=re.I)
     doi = doi.rstrip(".,;:")
-    while doi.endswith(")") and doi.count("(") < doi.count(")"):
+    while (doi.endswith(")") and doi.count("(") < doi.count(")")) or \
+            (doi.endswith("]") and doi.count("[") < doi.count("]")):
         doi = doi[:-1].rstrip(".,;:")
     return doi
 
@@ -103,6 +105,9 @@ class Fields:
     container: str = ""
     kind: str = ""
     jacow: tuple[str, str, str] | None = None    # (series, year, paper ID)
+    conference: tuple[str, str] | None = None     # (series, year): "in Proc. IPAC'23"
+    paper: str = ""                               # the paper ID as written: "WEPC035"
+    papers: tuple[str, ...] = ()                  # every token that may be the paper ID
     arxiv: str = ""
     publisher: str = ""
 
@@ -119,6 +124,10 @@ class Work:
     type: str = ""
     source: str = ""
     publisher: str = ""
+    article: str = ""      # the article number, when the record also gives pages ("1-9")
+    #: the people among the authors, (family, given); never a group ("CERN Yellow Reports:
+    #: Monographs", "The FCC Collaboration")
+    persons: list[tuple[str, str]] = field(default_factory=list)
 
 
 _PUBLISHERS = ("Wiley", "Springer", "World Scientific", "Elsevier", "CRC", "Cambridge University "
@@ -204,19 +213,26 @@ def fields_of(text: str, kind: str = "") -> Fields:
     jd = JACOW_DOI_RE.search(text)
     conf = _conference_re().search(text, parts.rest[0] if parts.title else 0)
     paper = None
+    tokens: list[str] = []
     for candidate in re.finditer(r"\b(?:paper\s+)?([A-Z]{2,6}\d{1,3}[A-Z]{0,4}\d{0,3})\b(?=[,.\s)]|$)",
                                  text[parts.rest[0]:] if parts.title else text):
         token = candidate.group(1).upper()
         if conf and token.startswith(conf.group(1).upper()) and token[len(conf.group(1)):].isdigit():
             continue                     # "HB2023" is the conference, not the paper
-        paper = candidate
-        break
+        paper = paper or candidate
+        tokens.append(token)
+    year = conf.group(2) if conf else ""
+    year = year if len(year) == 4 else (("19" if int(year) > 50 else "20") + year) if year else ""
+    if conf:
+        f.conference = (conf.group(1).upper(), year)
     if jd and jd.group(3):
         f.jacow = (jd.group(1), jd.group(2), jd.group(3))
     elif conf and paper and paper.group(1).upper() != conf.group(1).upper():
-        year = conf.group(2)
-        year = year if len(year) == 4 else (("19" if int(year) > 50 else "20") + year)
         f.jacow = (conf.group(1).upper(), year, paper.group(1).upper())
+    if conf and paper and paper.group(1).upper() != conf.group(1).upper() and \
+            not (jd and paper.group(1).upper() == (jd.group(3) or "").upper()):
+        f.paper = paper.group(1).upper()          # (not the one in the author's DOI)
+        f.papers = tuple(t for t in tokens if t != (jd.group(3) or "").upper()) if jd else tuple(tokens)
     return f
 
 
@@ -227,11 +243,27 @@ def _work_from_crossref(item: dict, source: str = "Crossref") -> Work:
         doi=str(item.get("DOI", "")), title=" ".join(item.get("title") or []),
         surnames=[a.get("family") or a.get("name") or "" for a in item.get("author") or []],
         year=int(year) if isinstance(year, int) else None,
-        container=" ".join(item.get("container-title") or []),
+        container=html.unescape(" ".join(item.get("container-title") or [])),
         volume=str(item.get("volume") or ""), page=str(item.get("page") or
                                                         item.get("article-number") or ""),
         type=str(item.get("type") or ""), source=source,
-        publisher=str(item.get("publisher") or ""))
+        publisher=str(item.get("publisher") or ""),
+        article=str(item.get("article-number") or ""),
+        persons=[(str(a["family"]), str(a.get("given") or "")) for a in item.get("author") or []
+                 if a.get("family")])
+
+
+def _datacite_person(c: dict) -> tuple[str, str] | None:
+    if c.get("nameType") == "Organizational":
+        return None
+    if c.get("familyName"):
+        return str(c["familyName"]), str(c.get("givenName") or "")
+    name = str(c.get("name") or "")
+    # "Xu,Derong" (JACoW's records name no type): a person, unless the name is a group's
+    if "," in name and (c.get("nameType") == "Personal" or not _GROUP_WORDS.search(name)):
+        family, _, given = name.partition(",")
+        return family.strip(), given.strip()
+    return None
 
 
 def _work_from_datacite(data: dict) -> Work:
@@ -247,7 +279,8 @@ def _work_from_datacite(data: dict) -> Work:
         surnames=[c.get("familyName") or (c.get("name") or "").split(",")[0] for c in creators],
         year=int(a["publicationYear"]) if str(a.get("publicationYear") or "").isdigit() else None,
         container=container, type=str((a.get("types") or {}).get("resourceTypeGeneral") or ""),
-        source="DataCite")
+        source="DataCite",
+        persons=[p for p in (_datacite_person(c) for c in creators) if p])
 
 
 # ---------------------------------------------------------------------------
@@ -255,7 +288,9 @@ def _work_from_datacite(data: dict) -> Work:
 # ---------------------------------------------------------------------------
 
 def _plain_title(text: str) -> str:
-    return re.sub(r"<[^>]*>?", " ", text or "")       # MathML, <i>, a cut-off "<mml:math"
+    # MathML, <i>, a cut-off "<mml:math", and markup the record escaped
+    # ("Low-&lt;formula formulatype="inline"&gt;&lt;tex …&gt;$\beta$")
+    return re.sub(r"<[^>]*>?", " ", html.unescape(text or ""))
 
 
 def title_similarity(a: str, b: str) -> float:
@@ -267,8 +302,100 @@ def title_similarity(a: str, b: str) -> float:
     return max(sequence, overlap)
 
 
+_SMALL = {"a", "an", "the", "of", "in", "on", "for", "and", "to", "at", "by", "with", "from",
+          "into", "its", "is", "as", "or", "via", "using", "based"}
+
+
+def content_words(title: str) -> set[str]:
+    """The title's words that say something ("bunch", "undulator"; not "of", "an"), a
+    plural as its singular."""
+    return {re.sub(r"(?<=[a-z]{3})s$", "", t) for t in _tokens(_plain_title(title))
+            if t not in _SMALL}
+
+
+def title_within(a: str, b: str) -> float:
+    """How much of the shorter title the longer one has: 1.0 for "Modified lattice of a
+    compact storage ring" in "Modified lattice of the compact storage ring in the cSTART
+    project at …" (a title cut short is still that title)."""
+    ca, cb = content_words(a), content_words(b)
+    small, large = (ca, cb) if len(ca) <= len(cb) else (cb, ca)
+    return len(small & large) / len(small) if small else 0.0
+
+
+#: A written author that is a group, not a person ("ATLAS Collaboration").
+_GROUP_WORDS = re.compile(r"\b(?:collaboration|group|team|consortium|committee|council|"
+                          r"project|organi[sz]ation|association|society|cern|desy|ieee)\b", re.I)
+
+
+def first_author_agrees(f: Fields, w: Work) -> bool | None:
+    """The reference's first author is one of the record's people (however spelt: "Döbert"
+    and "Doebert", "Tomás García" and "Tomás", a letter slipped, the given name written as
+    the family name); None when the two cannot be compared."""
+    from src.refcheck import people
+
+    persons = [p for p in w.persons if people.readable(p[0])]
+    if not f.surname or not persons or _GROUP_WORDS.search(f.surname) or \
+            not people.readable(f.surname) or \
+            max((len(k) for k in people.keys(f.surname)), default=0) < 2 or \
+            f.surname.lower().strip(".") in ("al", "et", "and", "others"):
+        return None             # nothing to compare, or a piece misread as a name ("t al")
+    return people.is_among(f.surname, persons)
+
+
+def fits_given(f: Fields, w: Work) -> tuple[str, str]:
+    """Whether the author's own DOI is the work the reference describes: ("yes", ""),
+    ("doubt", why) — perhaps not: a better DOI found by searching replaces it, and
+    without one it stands — or ("no", why).
+
+    The record decides by evidence, not by a loose likeness of titles: two papers by the
+    same authors in the same journal share words ("… of an electron bunch moving in an
+    arc of a circle" and "… of electrons in a bunch moving in an undulator"). So:
+
+    * any of year (more than one apart), volume or first page differing: no;
+    * the title the record's (85% alike): yes, unless the first author is not among the
+      record's people and the title is short or only nearly the record's;
+    * the title much like it (70%, or the shorter title within the longer): yes with
+      the first author agreeing (or not comparable), no without;
+    * a title less alike: yes only with the first page (and volume) agreeing as well
+      as the first author; doubtful with the author agreeing alone; no otherwise.
+    """
+    # (a JACoW DOI names its edition; DataCite's year is when the proceedings came out,
+    # HB'21's in 2024)
+    if f.year and w.year and abs(f.year - w.year) > 1 and not w.doi.lower().startswith("10.18429/"):
+        return "no", f"the record's year is {w.year}"
+    if f.volume and w.volume and re.sub(r"\D", "", f.volume) != re.sub(r"\D", "", w.volume):
+        return "no", f"the record's volume is {w.volume}"
+    if f.page and w.page and not same_page(f.page, w):
+        return "no", f"the record's first page is {re.split(r'[-–]', w.page)[0]}"
+    numbers = bool(f.page and (w.page or w.article))      # (they agree: else returned)
+    author = first_author_agrees(f, w)
+    first = next((p[0] for p in w.persons), "")
+    other = f"the record's first author is {first}" if first else "the authors differ"
+    if not (f.title and w.title):
+        return ("no", other) if author is False else ("yes", "")
+    similar = title_similarity(f.title, w.title)
+    within = title_within(f.title, w.title)
+    named = f"the record's title is “{_plain_title(w.title).strip()[:90]}”"
+    if similar >= 0.85:
+        if author is False and (similar < 0.95 or len(content_words(f.title)) < 4):
+            return "no", other
+        return "yes", ""
+    if author is False:
+        return "no", f"{named} and its first author is {first}"
+    if similar >= 0.7 or within >= 0.8:
+        return "yes", ""
+    if numbers and author:
+        return "yes", ""
+    if similar >= 0.5:
+        return "doubt", named
+    return "no", named
+
+
 _PROCEEDINGS = re.compile(r"\b(?:proc|proceedings|conference|conf|workshop|symposium|meeting)\b",
                           re.I)
+
+
+_SERIES = re.compile(r"\bConf(?:erence)?\.?\s*(?:Proc|Ser)|\bWeb\s+(?:of\s+)?Conf", re.I)
 
 
 def _kind_conflict(f: Fields, w: Work) -> str:
@@ -282,6 +409,10 @@ def _kind_conflict(f: Fields, w: Work) -> str:
     record_proc = w.type in ("proceedings-article", "ConferencePaper") or \
         bool(_PROCEEDINGS.search(w.container))
     record_journal = w.type == "journal-article" and not _PROCEEDINGS.search(w.container)
+    if _SERIES.search(f.container) or _SERIES.search(w.container):
+        # proceedings published as a numbered series (AIP Conf. Proc., J. Phys.: Conf.
+        # Ser.): a journal to Appendix B, a conference paper to some records
+        journal_ref = proceedings_ref = False
     if journal_ref and record_proc:
         return f"the record is a conference paper ({w.container[:60]})"
     if proceedings_ref and record_journal:
@@ -298,6 +429,28 @@ def _kind_conflict(f: Fields, w: Work) -> str:
             _fold(f.publisher).split()[0] not in _fold(w.publisher):
         return f"the record's publisher is {w.publisher}"
     return ""
+
+
+def same_page(page: str, w: Work) -> bool:
+    """*page* (as written) is the record's first page or its article number. An
+    article-numbered paper's record may give its pages as "1-9" (IEEE): the
+    article number written ("p. 4001309") is then no other paper's page."""
+    mine = re.sub(r"\D", "", page)
+    first = re.sub(r"\D", "", re.split(r"[-–]", w.page)[0]) if w.page else ""
+    if mine and mine in (first, re.sub(r"\D", "", w.article)):
+        return True
+    return bool(re.fullmatch(r"1\s*[-–]\s*\d{1,3}", w.page or "")) and len(mine) >= 5
+
+
+def _misspelled_author(f: Fields, w: Work) -> bool:
+    """The first author's name one slip from the record's ("Nagatisev" for Nagaitsev),
+    with the title the record's own."""
+    if not (f.title and w.title and w.surnames and len(_tokens(f.title)) >= 4):
+        return False
+    if title_similarity(f.title, w.title) < 0.95:
+        return False
+    mine, theirs = _fold(f.surname), _fold(w.surnames[0])
+    return len(mine) >= 4 and difflib.SequenceMatcher(None, mine, theirs).ratio() >= 0.8
 
 
 def match(f: Fields, w: Work, *, strict: bool = True) -> tuple[bool, str]:
@@ -321,22 +474,99 @@ def match(f: Fields, w: Work, *, strict: bool = True) -> tuple[bool, str]:
     elif strict and not (f.volume and f.page and f.surname and f.year):
         return False, "the reference gives too little to be sure"
     if f.surname and w.surnames:
-        mine = _fold(f.surname)
-        if not any(mine == _fold(s) or mine in _fold(s).split() for s in w.surnames if s):
+        from src.refcheck import people
+        if not any(people.same(f.surname, s) for s in w.surnames if s) and \
+                not _misspelled_author(f, w):
             if strict or not f.title:
                 return False, f"the record's first author is {w.surnames[0]}"
-    if f.year and w.year and abs(f.year - w.year) > 1:
-        return False, f"the record's year is {w.year}"
+    if f.year and w.year and abs(f.year - w.year) > 1 and not w.doi.lower().startswith("10.18429/"):
+        return False, f"the record's year is {w.year}"   # (JACoW's: the year it came out)
     if f.volume and w.volume and re.sub(r"\D", "", f.volume) != re.sub(r"\D", "", w.volume):
         return False, f"the record's volume is {w.volume}"
-    if f.page and w.page:
-        first = re.split(r"[-–]", w.page)[0]
-        if re.sub(r"\D", "", f.page) != re.sub(r"\D", "", first):
-            return False, f"the record's first page is {first}"
+    if f.page and w.page and not same_page(f.page, w):
+        return False, f"the record's first page is {re.split(r'[-–]', w.page)[0]}"
     conflict = _kind_conflict(f, w)
     if strict and conflict:
         return False, conflict
+    if strict:
+        other = _another_paper(f, w)
+        if other:
+            return False, other
     return True, ""
+
+
+def _jacow_doi_parts(doi: str) -> tuple[str, str, str] | None:
+    m = re.fullmatch(r"10\.18429/JACoW-([A-Za-z\-]+?)[-_]?(\d{4})-([A-Za-z0-9]+)", doi or "", re.I)
+    return (m.group(1), m.group(2), m.group(3).upper()) if m else None
+
+
+def _same_paper_id(a: str, b: str) -> bool:
+    """Whether paper IDs *a* and *b* are one, a slip of the pen allowed: a letter O for a
+    zero ("MOPLO12" for "MOPL012"), a character dropped ("WET3AH2" for "WET3AH25"), or one
+    character mistyped. (Title and authors agree already; two papers of one conference with
+    one title and paper IDs one character apart are not met.)"""
+    def norm(x: str) -> str:
+        return x.upper().replace("O", "0").replace("I", "1")
+    a, b = norm(a), norm(b)
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) == 1:
+        short, long_ = sorted((a, b), key=len)
+        return any(long_[:i] + long_[i + 1:] == short for i in range(len(long_)))
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= 1 and a[:2] == b[:2]
+
+
+def _same_first_page(f: Fields, w: Work) -> bool:
+    """The reference's first page is the record's ("SRF’22, …, pp. 746–750" for the SRF2021
+    paper on pages 746-750): with title and authors agreeing, the conference written is a
+    slip, not another paper."""
+    mine = re.match(r"\d+", f.page or "")
+    theirs = re.match(r"\d+", w.page or "")
+    return bool(mine and theirs and int(mine.group(0)) == int(theirs.group(0)) and
+                int(mine.group(0)) > 1)
+
+
+def _held(series: str, year: str, record: tuple[str, str, str]) -> bool:
+    """Whether JACoW held the conference the reference names (IPAC’07, PAC2018 and
+    ICALEPCS’16 never were: a slip, which rejects no record). True when the JACoW
+    conference list cannot tell (it does not know the record's own conference either)."""
+    try:
+        from src.annexb.conferences import label_in, venue
+        written, own = label_in(f"{series}{year}"), label_in(f"{record[0]}{record[1]}")
+        if not written or not own or not venue(own[0]):
+            return True
+        return bool(venue(written[0]))
+    except Exception:  # noqa: BLE001 — no list: the reference is taken at its word
+        log.debug("ignored", exc_info=True)
+        return True
+
+
+def _another_paper(f: Fields, w: Work) -> str:
+    """Why *w* is another paper than the one *f* names, though title and author agree
+    ("" if it is not): a JACoW paper of another conference or with another paper ID (the
+    same title at IPAC'23 and IPAC'24), or a record whose title lacks a name the
+    reference's title gives ("EuPRAXIA Conceptual Design Report" for
+    "EuPRAXIA@SPARC_LAB Conceptual Design Report")."""
+    # (the conference and paper ID the reference writes, not those of the author's DOI,
+    # which may be the wrong one)
+    parts = _jacow_doi_parts(w.doi)
+    named = f.conference
+    if parts and named and not _same_first_page(f, w):
+        series = re.sub(r"[^a-z]", "", parts[0].lower())
+        if (parts[1] != named[1] or series != re.sub(r"[^a-z]", "", named[0].lower())) and \
+                _held(named[0], named[1], parts):
+            return f"the record is a paper of {parts[0]}{parts[1]}, not of {named[0]} {named[1]}"
+    if parts and f.paper and not any(_same_paper_id(parts[2], p) for p in f.papers or (f.paper,)):
+        return f"the record is paper {parts[2]}, not {f.paper}"
+    if f.title and w.title:
+        mine, theirs = set(_tokens(_plain_title(f.title))), set(_tokens(_plain_title(w.title)))
+        if theirs and theirs < mine:
+            names = [word for word in re.findall(r"[A-Za-z][A-Za-z0-9]*", f.title)
+                     if word.lower() in mine - theirs and
+                     (len(word) > 1 and word.isupper() or re.search(r"[a-z][A-Z]", word))]
+            if names:
+                return f"the record's title “{w.title[:90]}” has no {names[0]}"
+    return ""
 
 
 # ---------------------------------------------------------------------------
@@ -506,17 +736,177 @@ def _search_crossref(f: Fields, *, simple: bool = False) -> list[Work]:
             (answer[1].get("message") or {}).get("items") or []]
 
 
-def _search_jacow(f: Fields) -> list[Work]:
-    """JACoW papers (DOI prefix 10.18429, registered with DataCite) by title."""
-    words = [w for w in _tokens(f.title) if len(w) > 2][:12]
-    if len(words) < 3:
+_SELECT = "DOI,title,author,issued,container-title,volume,page,type,article-number,publisher"
+
+
+def _search_crossref_title(f: Fields) -> list[Work]:
+    """Crossref by the title alone, around the reference's year: finds a paper a
+    bibliographic query buries ("Operation of a free-electron laser from the
+    extreme ultraviolet to the water window", Nat. Photonics, 156 authors)."""
+    if len(_tokens(f.title)) < 3:
         return []
-    query = "prefix:10.18429 AND titles.title:(" + " AND ".join(words) + ")"
-    answer = _get("https://api.datacite.org/dois", params={"query": query, "page[size]": "5"},
+    params = {"query.title": f.title[:300], "rows": "6", "select": _SELECT}
+    if f.year:
+        params["filter"] = f"from-pub-date:{f.year - 2},until-pub-date:{f.year + 1}"
+    answer = _get("https://api.crossref.org/works", params=params)
+    if answer is UNREACHABLE or answer[0] != 200 or not answer[1]:
+        return []
+    return [_work_from_crossref(item) for item in
+            (answer[1].get("message") or {}).get("items") or []]
+
+
+def _jacow_words(title: str) -> list[str]:
+    """The title's words for DataCite: a possessive as a prefix ("Fermilab's" →
+    fermilab*), since DataCite keeps "fermilab's" as one word."""
+    words = []
+    for m in re.finditer(r"[a-z0-9]+(['’][a-z]+)?", _fold(title)):
+        word = m.group(0)
+        if m.group(1):
+            word = word[:-len(m.group(1))] + "*"
+        if len(word.rstrip("*")) > 2:
+            words.append(word)
+    return words[:12]
+
+
+def _quoted_name(name: str) -> str:
+    name = re.sub(r'["\\]', "", name).strip()
+    return f'"{name}"' if re.search(r"[\s\-]", name) else name
+
+
+def _search_jacow(f: Fields, *, loose: bool = False) -> list[Work]:
+    """JACoW papers (DOI prefix 10.18429, registered with DataCite) by title: every
+    word of it, or (*loose*) any word of it with the first author's name, for a
+    title written with a word changed ("Deterministic lattice approach" for
+    "Deterministic Approach to the Lattice Design")."""
+    words = _jacow_words(f.title)
+    if len(words) < 3 or (loose and not f.surname):
+        return []
+    query = "prefix:10.18429 AND titles.title:(" + (" OR " if loose else " AND ").join(words) + ")"
+    if loose:
+        query += " AND creators.familyName:" + _quoted_name(f.surname)
+    answer = _get("https://api.datacite.org/dois",
+                  params={"query": query, "page[size]": "10" if loose else "5"},
                   service="datacite")
     if answer is UNREACHABLE or answer[0] != 200 or not answer[1]:
         return []
     return [_work_from_datacite(d) for d in answer[1].get("data") or []]
+
+
+#: A record that is not the paper itself: its withdrawal, retraction or erratum.
+_NOT_THE_PAPER = re.compile(r"^\s*(?:WITHDRAWN|RETRACTED|Retraction|Erratum|Errata|Corrigendum|"
+                            r"Publisher['’]?s?\s+Note|Expression\s+of\s+Concern)\b", re.I)
+
+
+def _evidence(f: Fields, w: Work) -> int:
+    """How much the reference says agrees with the record beyond its title."""
+    score = 0
+    if f.volume and w.volume and re.sub(r"\D", "", f.volume) == re.sub(r"\D", "", w.volume):
+        score += 1
+    if f.page and w.page and same_page(f.page, w):
+        score += 1
+    kinds = {"journal": ("journal-article", "JournalArticle"),
+             "conference": ("proceedings-article", "ConferencePaper")}
+    if w.type in kinds.get(f.kind.split("_")[0] if f.kind.startswith("conference") else f.kind, ()):
+        score += 1
+    if w.doi.lower().startswith("10.18429/") and _at_jacow_conference(f):
+        score += 2             # JACoW's own DOI, not a lab's copy of the paper (OSTI's 10.2172)
+    if f.surname and w.surnames:
+        from src.refcheck import people
+        if people.keys(f.surname) & people.keys(w.surnames[0]):
+            score += 1         # of two records of one paper, the one whose authors are names
+    if w.type in ("posted-content", "Preprint") and not f.arxiv:
+        score -= 1             # the published paper, not its preprint (Research Square's)
+    return score
+
+
+def _at_jacow_conference(f: Fields) -> bool:
+    from src.annexb.conferences import label_in
+
+    return bool(f.jacow or (f.container and label_in(f.container)))
+
+
+def _pick(f: Fields, passing: dict[str, Work]) -> Work | None:
+    """The one record of those that fit. A withdrawal or an erratum is not the paper;
+    of the rest, the one that agrees with more of what the reference says (the
+    journal article over its preprint report or its reprint as a book chapter),
+    else the one whose title is clearly closer; a near tie is the editor's."""
+    works = [w for w in passing.values() if not _NOT_THE_PAPER.match(_plain_title(w.title))] \
+        if not _NOT_THE_PAPER.match(f.title) else list(passing.values())
+    if not works:
+        return None
+    if len(works) == 1:
+        return works[0]
+    ranked = sorted(works, key=lambda w: (_evidence(f, w), title_similarity(f.title, w.title)),
+                    reverse=True)
+    a, b = ranked[0], ranked[1]
+    if _evidence(f, a) > _evidence(f, b):
+        return a
+    if title_similarity(f.title, a.title) - title_similarity(f.title, b.title) > 0.1:
+        return a
+    return None
+
+
+def _passing(f: Fields, candidates: list[Work]) -> dict[str, Work]:
+    passing: dict[str, Work] = {}
+    for work in candidates:
+        if work.doi and match(f, work)[0]:
+            passing.setdefault(work.doi.lower(), work)
+    return passing
+
+
+def _jacow_kind(f: Fields) -> bool:
+    return bool(f.kind.startswith("conference") or f.jacow or re.search(r"\bProc\b", f.container))
+
+
+def _same_journal(written: str, record: str) -> bool:
+    """The journal written ("Nucl. Instr. Meth. A") is the record's ("Nuclear Instruments
+    and Methods in Physics Research Section A: Accelerators, …")."""
+    from src.annexb.journals import abbreviate
+
+    def key(name: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", abbreviate(name)[0].lower())
+
+    a, b = key(written), key(record)
+    return bool(a and b) and (a == b or (len(a) >= 8 and b.startswith(a)))
+
+
+def _by_coordinates(f: Fields) -> list[Work]:
+    """With no title, a journal article is its journal, volume and first page ("J. Alpha
+    et al., Phys. Rev. Accel. Beams 20, 054402 (2017)"): the records of the first author
+    in that journal, of which the one at that volume and page is the paper. The journal
+    is asked for by its full name, the only one a registry's search knows."""
+    if f.title or not (f.surname and f.container and f.volume and f.page):
+        return []
+    from src.annexb.journals import full_names
+
+    for name in full_names(f.container)[:2]:
+        params = {"query.author": f.surname, "query.container-title": name[:200],
+                  "rows": "40", "select": _SELECT}
+        if f.year:
+            params["filter"] = f"from-pub-date:{f.year - 1},until-pub-date:{f.year + 1}"
+        answer = _get("https://api.crossref.org/works", params=params)
+        if answer is UNREACHABLE or answer[0] != 200 or not answer[1]:
+            continue
+        found = _at_coordinates(f, [_work_from_crossref(item) for item in
+                                    (answer[1].get("message") or {}).get("items") or []])
+        if found:
+            return found
+    return []
+
+
+def _at_coordinates(f: Fields, works: list[Work]) -> list[Work]:
+    """Those of *works* in the reference's journal, at its volume and first page, by
+    its first author (and of its year, when it gives one)."""
+    from src.refcheck import people
+
+    if f.title or not (f.surname and f.container and f.volume and f.page):
+        return []
+    return [w for w in works if w.doi and w.surnames
+            and people.same(f.surname, w.surnames[0])
+            and re.sub(r"\D", "", w.volume) == re.sub(r"\D", "", f.volume)
+            and w.page and same_page(f.page, w) and not _NOT_THE_PAPER.match(w.title)
+            and not (f.year and w.year and abs(f.year - w.year) > 1)
+            and _same_journal(f.container, w.container)]
 
 
 def find(f: Fields) -> Work | None:
@@ -532,24 +922,23 @@ def find(f: Fields) -> Work | None:
     candidates: list[Work] = []
     if f.title or (f.volume and f.page):
         candidates += _search_crossref(f)
-    if f.title and (f.kind.startswith("conference") or f.jacow or
-                    re.search(r"\bProc\b", f.container)):
+    if f.title and _jacow_kind(f):
         candidates += _search_jacow(f)
-    passing: dict[str, Work] = {}
-    for work in candidates:
-        if work.doi and match(f, work)[0]:
-            passing.setdefault(work.doi.lower(), work)
-    if len(passing) == 1:
-        return next(iter(passing.values()))
-    if len(passing) > 1:
-        # Two records that both fit: only the one whose title is clearly
-        # closer is taken; a near tie (journal and conference, two editions)
-        # is left for the editor.
-        ranked = sorted(passing.values(), key=lambda w: title_similarity(f.title, w.title),
-                        reverse=True)
-        if title_similarity(f.title, ranked[0].title) - title_similarity(f.title, ranked[1].title) > 0.1:
-            return ranked[0]
-    return None
+    passing = _passing(f, candidates)
+    if not passing and not f.title:
+        # the journal, the volume, the first page and the first author all the record's:
+        # one such record is the paper, whether or not the reference gives its year
+        there = {w.doi.lower(): w for w in _at_coordinates(f, candidates) or _by_coordinates(f)}
+        if len(there) == 1:
+            return next(iter(there.values()))
+    if not passing and f.title:
+        # Not among the first answers: the title alone, then (JACoW) any of its words
+        # with the first author
+        more = _search_crossref_title(f)
+        if _jacow_kind(f):
+            more += _search_jacow(f, loose=True)
+        passing = _passing(f, more)
+    return _pick(f, passing)
 
 
 # ---------------------------------------------------------------------------
@@ -733,7 +1122,10 @@ def display(right: str, written: str = "") -> str:
     """
     m = re.fullmatch(r"10\.18429/jacow-([a-z]+)(\d{4})-([a-z0-9]+)", right, re.I)
     if m:
-        return f"10.18429/JACoW-{m.group(1).upper()}{m.group(2)}-{m.group(3).upper()}"
+        from src.annexb.conferences import jacow_series   # eeFACT2016: JACoW's capitals
+        mine = re.fullmatch(r"10\.18429/jacow-([a-z]+)\d{4}-[a-z0-9]+", written, re.I)
+        series = jacow_series(m.group(1), m.group(2), mine.group(1) if mine else "")
+        return f"10.18429/JACoW-{series}{m.group(2)}-{m.group(3).upper()}"
     if not written:
         return right
     out = []
@@ -807,10 +1199,59 @@ def loose_match(f: Fields, w: Work) -> tuple[bool, float, list[str]]:
     return True, rank, notes
 
 
+def _first_author_is(f: Fields, w: Work) -> bool:
+    return bool(w.surnames) and _fold(w.surnames[0]) == _fold(f.surname)
+
+
+def _by_author(f: Fields) -> list[Work]:
+    """With no title: the papers whose first author is the reference's, at its JACoW
+    conference ("V. Alpha et al., in Proc. IPAC’16, …") or in its journal's volume
+    and year ("J. Alpha, Phys. Rev. Accel. Beams, vol. 5, 2002")."""
+    if f.title or not f.surname:
+        return []
+    from src.annexb.conferences import label_in
+
+    found = label_in(f.container) if f.container else None
+    conference = found[0].doi_id if found else (f"{f.jacow[0]}{f.jacow[1]}" if f.jacow else "")
+    if conference:
+        query = (f"doi:10.18429/JACoW-{conference}-* AND creators.familyName:"
+                 + _quoted_name(f.surname))
+        answer = _get("https://api.datacite.org/dois",
+                      params={"query": query, "page[size]": "25"}, service="datacite")
+        if answer is UNREACHABLE or answer[0] != 200 or not answer[1]:
+            return []
+        works = [_work_from_datacite(d) for d in answer[1].get("data") or []]
+        return [w for w in works if _first_author_is(f, w)]
+    if not (f.container and f.volume and f.year) or f.page:
+        return []
+    params = {"query.author": f.surname, "query.container-title": f.container, "rows": "20",
+              "select": _SELECT, "filter": f"from-pub-date:{f.year},until-pub-date:{f.year}"}
+    answer = _get("https://api.crossref.org/works", params=params)
+    if answer is UNREACHABLE or answer[0] != 200 or not answer[1]:
+        return []
+    works = [_work_from_crossref(item) for item in
+             (answer[1].get("message") or {}).get("items") or []]
+    return [w for w in works if _first_author_is(f, w) and
+            re.sub(r"\D", "", w.volume) == re.sub(r"\D", "", f.volume)]
+
+
 def find_possible(f: Fields, exclude: set[str] | None = None
                   ) -> tuple[Work | None, list[str], list[str]]:
     """The closest record a looser search gives: (record, what differs, other DOIs)."""
     exclude = {d.lower() for d in exclude or set()}
+    if not f.title:
+        alone = [w for w in _by_author(f) if w.doi and w.doi.lower() not in exclude]
+        if len(alone) > 1 and f.jacow:
+            # "paper MOPA123" for MOPA132: the one of them a slip from the ID written
+            alone = [w for w in alone if _one_slip(w.doi.rsplit("-", 1)[-1].upper(),
+                                                  f.jacow[2].upper())]
+            if len(alone) == 1:
+                return alone[0], [f"the reference gives no title, and its paper ID "
+                                  f"{f.jacow[2]} is one slip from this paper's"], []
+        if len(alone) == 1:
+            # the one paper of that first author there: the editor checks its title
+            return alone[0], ["the reference gives no title: the only paper there whose first "
+                              f"author is {f.surname}"], []
     candidates: list[Work] = []
     if f.title or (f.volume and f.page):
         candidates += _search_crossref(f)
@@ -868,10 +1309,11 @@ def check(text: str, kind: str = "") -> DoiReport:
         if work is UNREACHABLE:
             return DoiReport("unknown", given)
         if isinstance(work, Work):
-            ok, why = match(f, work, strict=False) if work.title else (True, "")
-            if not ok and work.title and set(_tokens(_plain_title(work.title))) <= set(_tokens(text)):
-                ok = True                # "…, Chapter 11- FFAG, Linear": the record is named
-            if ok:
+            verdict, why = fits_given(f, work) if work.title else ("yes", "")
+            if verdict != "yes" and work.title and \
+                    set(_tokens(_plain_title(work.title))) <= set(_tokens(text)):
+                verdict = "yes"          # "…, Chapter 11- FFAG, Linear": the record is named
+            if verdict == "yes":
                 return DoiReport("ok", given, doi if doi != given else "", work.source)
             right = find(f)
             if right and right.doi.lower() != doi.lower():
@@ -879,6 +1321,10 @@ def check(text: str, kind: str = "") -> DoiReport:
                 return DoiReport("corrected", given, shown, right.source,
                                  f"the cited DOI is another paper's ({why}); {right.source} "
                                  f"gives {shown} for this reference")
+            if verdict == "doubt":
+                # nothing better found: the author's DOI stands (what differs is shown as a
+                # suggestion beside the reference)
+                return DoiReport("ok", given, doi if doi != given else "", work.source)
             # A digit wrong can make another paper's DOI: one slip away may be this one's.
             problem = f"the cited DOI {doi} is another paper's ({why})"
             return _respelled(f, given, doi, problem, sure_only=True) or \

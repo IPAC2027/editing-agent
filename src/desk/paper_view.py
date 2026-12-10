@@ -432,9 +432,8 @@ class _Scopes:
                       if r.get("origin") == "bibitem" and r.get("start") is not None]
         self.lines = [(r.get("line") or 0, r.get("end_line") or r.get("line") or 0, ref_id(r))
                       for r in records if r.get("origin") == "bibitem"]
-        block = (re.search(r"\\begin\{thebibliography\}.*?\\end\{thebibliography\}",
-                           paper.source, re.DOTALL) if paper.source else None)
-        self.block = block.span() if block else None
+        from src.autofix.latex_edits import bibliography_span
+        self.block = bibliography_span(paper.source) if paper.source else None
 
     def _by_key(self, key: str) -> str:
         for origin in ("bibitem", "bib", "word"):

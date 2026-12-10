@@ -217,6 +217,101 @@ _TYPE_KIND = {
 }
 
 
+# ---------------------------------------------------------------------------
+# The entry type is the author's word, not a fact
+# ---------------------------------------------------------------------------
+
+_EVENT_WORDS = re.compile(r"\b(?:Conf(?:erence|\.)?|Workshop|Symposium|Colloquium|JACoW)\b", re.I)
+#: A JACoW series by its acronym ("Proc. Of FEL", "Proc. LINAC"); not the ones that are
+#: also everyday words or names ("EIC" is the Electron-Ion Collider too)
+_SERIES_WORD = re.compile(r"\b(?:" + "|".join(sorted(
+    (re.escape(x) for x in set(conferences.SERIES.values()) if len(x) >= 3 and x not in
+     ("EIC", "SAP", "NAC", "TUL", "BLT", "NSS", "PSC", "SOFE", "BIWB", "HBEB")),
+    key=len, reverse=True)) + r")\b")
+#: "Proc. IEEE INFOCOM'99", "Proceedings of … 2001": proceedings of a dated event
+_DATED_PROC = re.compile(r"\bProc(?:eedings|\.)?\b.*(?:\b(?:19|20)\d{2}\b|['’‘]\d{2}\b)", re.I)
+#: Proceedings published as a series, cited like a journal ("AIP Conf. Proc. 1234")
+_SERIES_NAME = re.compile(r"\bConf(?:erence)?\.?\s*(?:Proc|Ser)|\bWeb\s+(?:of\s+)?Conf|\bSPIE\b|"
+                          r"\bLect(?:ure)?\.?\s*Notes", re.I)
+_INSTITUTION = re.compile(r"\b(?:CERN|DESY|Fermilab|FNAL|SLAC|KEK|GSI|PSI|BNL|ORNL|ANL|LBNL|TRIUMF|"
+                          r"Laborator\w*|Universit\w*|Institut\w*|Lab|Cent(?:er|re)|GmbH|Inc|Ltd)\b")
+
+
+def names_a_conference(text: str, volume: str = "") -> bool:
+    """Whether a container's name is a conference's: a JACoW label ("Proc. IPAC'23", "JACoW
+    SRF" with volume 2021), a JACoW series by its name, or an event word ("… Conference",
+    "Workshop on …", "JACoW"). Proceedings published as a series ("AIP Conf. Proc.",
+    "J. Phys.: Conf. Ser.", "Proc. SPIE") and journals called Proceedings ("Proceedings of
+    the IEEE") are not."""
+    text = _plain(text)
+    if not text or _SERIES_NAME.search(text):
+        return False
+    return bool(conferences.label_in(f"{text} {volume}".strip()) or
+                conferences.series_from_name(text) or _EVENT_WORDS.search(text) or
+                _SERIES_WORD.search(text) or _DATED_PROC.search(text))
+
+
+#: A journal's own words: "Proceedings of the Institution of Electrical Engineers" is a
+#: journal, though an institution is named in it
+_JOURNAL_WORDS = re.compile(r"\b(?:Journal|Transactions|Letters|Review|Bulletin|Annals|"
+                            r"Magazine|Zeitschrift|Acta|Proceedings\s+of\s+the)\b")
+
+
+def _names_no_journal(text: str) -> bool:
+    """Whether what is written as the journal is a place or an institution ("CERN, Geneva")."""
+    from src.annexb import journals, places
+    text = _plain(text)
+    if not text or journals.annex_c_knows(text) or journals.is_journal_name(text) or \
+            _JOURNAL_WORDS.search(text) or journals.listed(text):
+        return False
+    last = text.rsplit(",", 1)[-1].strip(" .")
+    return bool(places.country(last) or places.state(last) or _INSTITUTION.search(text))
+
+
+def kind_by_fields(e: Entry, declared: str) -> tuple[str, str, bool]:
+    """(kind, why, doubtful) when the entry's fields contradict its type: the type is the
+    author's word, the fields what was cited. ("", "", False) when they agree.
+
+    - an @article whose journal names a conference is a conference paper ("journal =
+      {JACoW SRF}, volume = {2021}", Google Scholar's way of exporting a JACoW paper);
+    - an @article in a book's or a conference's ``booktitle`` and no journal is a paper there;
+    - an @inproceedings whose ``booktitle`` is a journal with a volume is an article;
+    - a report, book, thesis or web page with a journal and a volume is an article;
+    - an @article with no journal, or with a place or an institution for one ("CERN,
+      Geneva"), is doubtful: the records decide (:func:`src.annexb.complete.kind_by_search`).
+    """
+    from src.annexb import journals
+    journal = _plain(e.get("journal", "journaltitle"))
+    book = _plain(e.get("booktitle", "eventtitle"))
+    volume = _plain(e.get("volume"))
+    if declared == "journal":
+        if journal and names_a_conference(journal, volume):
+            return "conference", f"journal = {{{journal}}} names a conference", False
+        if not journal and book:
+            return ("conference" if names_a_conference(book) else "book_chapter",
+                    f"booktitle = {{{book}}} and no journal", False)
+        if not journal:
+            return "", "an article with no journal", True
+        if _names_no_journal(journal):
+            return "", f"journal = {{{journal}}} names no journal", True
+    elif declared == "conference":
+        # (only a journal Annex C knows: "ICML", "Proc. SPIE" and "Proc. Of FEL" are not)
+        if book and volume and not names_a_conference(book) and journals.annex_c_knows(book):
+            return "journal", f"booktitle = {{{book}}} is a journal", False
+        if not book and journal and not names_a_conference(journal, volume) and volume:
+            return "journal", f"journal = {{{journal}}} and no booktitle", False
+    elif declared in ("report", "technical_report", "book", "thesis", "unpublished"):
+        pages = _plain(e.get("pages"))
+        # (a book in a series has a volume too: "Springer Tracts in Modern Physics, 270")
+        if journal and not names_a_conference(journal, volume) and (
+                journals.annex_c_knows(journal) and (volume or pages) and declared != "book" or
+                volume and re.search(r"\d\s*[-–]+\s*\d", pages)):
+            return "journal", f"journal = {{{journal}}} with its volume and pages", False
+        if book and names_a_conference(book) and declared != "book":
+            return "conference", f"booktitle = {{{book}}} names a conference", False
+    return "", "", False
+
+
 def _date(r: Ref, value: str, source: str = "text") -> None:
     m = re.match(r"((?:19|20)\d{2})(?:-(\d{1,2}))?(?:-(\d{1,2}))?", value or "")
     if m:
@@ -236,7 +331,9 @@ def to_ref(e: Entry) -> Ref:
     if e.fields.get("editor"):
         r.editors, _ = _names(get("editor"))
         r.source["editors"] = "text"
-    r.put("title", _plain(get("title")).strip(" .").strip("“”\""), "text")
+    # ("JACOW: Title": what an export from Google Scholar puts before a JACoW paper's title)
+    r.put("title", re.sub(r"^JACoW\s*:\s*", "", _plain(get("title")).strip(" .").strip("“”\""),
+                          flags=re.I), "text")
     kind = _TYPE_KIND.get(e.type, "")
     note = (get("note") + " " + get("pubstate") + " " + get("howpublished")).lower()
     eprint = get("eprint")
@@ -277,6 +374,12 @@ def to_ref(e: Entry) -> Ref:
             kind = "conference"
         elif get("institution"):
             kind = "report" if r.authors else "technical_report"
+    by_fields, why, doubtful = kind_by_fields(e, kind)
+    if by_fields:
+        kind = by_fields
+        r.source["category"] = f"fields: {why}"
+    elif doubtful:
+        r.source["category"] = f"doubtful: {why}"
     if kind in ("conference", "conference_unpublished") and conferences.is_current(
             _plain(get("eventtitle") or get("booktitle") or get("series"))):
         kind = "conference_current"                  # a paper of the conference being edited
@@ -285,6 +388,10 @@ def to_ref(e: Entry) -> Ref:
     if journal and kind in ("journal", "accepted", "submitted"):
         r.put("journal_written", journal, "text")
     event = get("eventtitle") or get("booktitle") or get("series")
+    if not event and kind.startswith("conference") and names_a_conference(journal, get("volume")):
+        # "journal = {JACoW SRF}, volume = {2021}": the conference, and its year for a volume
+        event = f"{journal} {_plain(get('volume'))}" if conferences.label_in(
+            f"{journal} {_plain(get('volume'))}") and not conferences.label_in(journal) else journal
     found = conferences.label_in(_plain(event)) if event else None
     if found:
         r.put("conference", found[0].text, "text")
@@ -312,7 +419,10 @@ def to_ref(e: Entry) -> Ref:
             r.put("month", MONTHS[_MONTH_NUMBER[month[:3]] - 1], "text")
         elif month.isdigit() and 1 <= int(month) <= 12:
             r.put("month", MONTHS[int(month) - 1], "text")
-    r.put("volume", _plain(get("volume")), "text")
+    volume = _plain(get("volume"))
+    if kind.startswith("conference") and r.conference and re.fullmatch(r"(?:19|20)\d{2}", volume):
+        volume = ""                                  # the conference's year, not a volume
+    r.put("volume", volume, "text")
     r.put("issue", _plain(get("number", "issue")) if kind == "journal" else _plain(get("issue")),
           "text")
     pages = re.search(r"[A-Za-z]{0,4}\d+[A-Za-z]?\d*(?:\s*(?:-+|–)\s*[A-Za-z]?\d+[A-Za-z]?\d*)?",
@@ -540,6 +650,10 @@ def target(r: Ref, e: Entry, title_written: str) -> tuple[str, dict[str, str], s
             sets["doi"] = r.doi
         else:
             drop |= {"url"}                            # a journal article has no web address
+        if e.type.lower() != "article":
+            # an @inproceedings whose DOI is a journal article's: the proceedings go
+            drop |= {"booktitle", "maintitle", "eventtitle", "eventdate", "venue", "paper",
+                     "editor", "publisher", "series"}
     elif k == "accepted":
         etype = "submittedto"
         if r.journal:
@@ -681,13 +795,39 @@ class EntryResult:
     expected: str         # Appendix B's text, what jacow.bbx should print
 
 
-def check_entries(source: str, *, lookups: bool = True, llm: bool | None = None
-                  ) -> list[EntryResult]:
+def cited_entries(source: str, cited: set[str] | None) -> set[str] | None:
+    """The keys of the entries that print: those the paper cites (a key's case aside, as
+    BibTeX allows) and the entries they take fields from (``crossref``, ``xdata``). None
+    when every entry prints (*cited* None: ``\nocite{*}``, or no citation found)."""
+    if cited is None:
+        return None
+    entries = parse_bib(source)
+    lower = {c.lower() for c in cited}
+    keep = {e.key for e in entries if e.key in cited or e.key.lower() in lower}
+    by_key = {e.key.lower(): e for e in entries}
+    todo = list(keep)
+    while todo:
+        e = by_key.get(todo.pop().lower())
+        for name in ("crossref", "xdata"):
+            for parent in re.split(r"\s*,\s*", e.get(name)) if e else []:
+                found = by_key.get(parent.strip().lower())
+                if found and found.key not in keep:
+                    keep.add(found.key)
+                    todo.append(found.key)
+    return keep
+
+
+def check_entries(source: str, *, lookups: bool = True, llm: bool | None = None,
+                  keys: set[str] | None = None) -> list[EntryResult]:
+    """Each entry checked and rewritten; with *keys*, only those entries (the ones that
+    print: an entry nobody cites is not looked up, nor changed)."""
     from src.annexb.complete import complete
     from src.annexb.engine import _normalised, finish, normalise
 
     results: list[EntryResult] = []
     for e in parse_bib(source):
+        if keys is not None and e.key not in keys:
+            continue
         r = to_ref(e)
         out = Outcome(original=source[e.start:e.end], ref=r, category=r.category)
         if not r.category:
@@ -697,6 +837,17 @@ def check_entries(source: str, *, lookups: bool = True, llm: bool | None = None
             results.append(EntryResult(e.key, e, out, source[e.start:e.end], ""))
             continue
         out.raw = r.copy()
+        why = r.source.get("category", "")
+        if why.startswith("fields: "):
+            out.changes.append(f"written as {categories.CATEGORIES[r.category].name.lower()}"
+                               f" ({why[8:]}), not as @{e.type} says")
+        elif why.startswith("doubtful: "):
+            if lookups:
+                from src.annexb.complete import kind_by_search
+                kind_by_search(r, out, e.type)
+            else:
+                out.problems.append(Problem("BIB-TYPE", f"@{e.type}, but {why[10:]}: check the "
+                                            "entry type.", "category", "warning"))
         normalise(r, out, online=lookups)
         p = Parsed(ref=r, title_quoted=True, authors_ok=True)
         if lookups:
@@ -732,7 +883,7 @@ def check_entries(source: str, *, lookups: bool = True, llm: bool | None = None
 
 
 def bib_edits(source: str, file: str = "", *, lookups: bool = True, llm: bool | None = None,
-              records: list[dict] | None = None):
+              records: list[dict] | None = None, keys: set[str] | None = None):
     """One edit per entry whose fields must change for jacow.bbx to print Appendix B.
 
     *records*, when given, receives one :func:`src.references.reference_record`
@@ -743,7 +894,7 @@ def bib_edits(source: str, file: str = "", *, lookups: bool = True, llm: bool | 
     from src.references import reference_record
 
     edits, findings = [], []
-    for n, res in enumerate(check_entries(source, lookups=lookups, llm=llm), start=1):
+    for n, res in enumerate(check_entries(source, lookups=lookups, llm=llm, keys=keys), start=1):
         e, out = res.entry, res.outcome
         label = f"Reference {{{e.key}}}"
         if records is not None:

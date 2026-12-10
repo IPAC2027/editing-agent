@@ -38,6 +38,8 @@ class ParsedTex:
     bibitems: list[tuple[str, str]] = field(default_factory=list)  # (key, raw_text)
     has_bibliography_section: bool = False
     bibliography_env: str = ""           # "thebibliography", "bibtex", or "biblatex"
+    # Line of a \begin{thebibliography} that has no \end{thebibliography} (REF-SEC-02)
+    bibliography_unclosed_line: int | None = None
     figure_labels: list[str] = field(default_factory=list)
     table_labels: list[str] = field(default_factory=list)
     # Character spans of the \title{} / \author{} arguments in the raw source.
@@ -302,12 +304,17 @@ def parse_latex(tex_path: Path) -> Paper:
         pt.bibliography_env = "thebibliography"
         pt.has_bibliography_section = True
         # Extract from thebibliography environment
+        # Without \end{thebibliography} (LaTeX stops with an error) the list
+        # runs to \end{document}: its entries are still the paper's references.
         bib_m = re.search(
-            r'\\begin\{thebibliography\}.*?\\end\{thebibliography\}',
+            r'\\begin\{thebibliography\}.*?'
+            r'(?:\\end\{thebibliography\}|(?=\\end\{document\})|\Z)',
             stripped, re.DOTALL
         )
         if bib_m:
             bib_block = bib_m.group(0)
+            if not re.search(r'\\end\{thebibliography\}', bib_block):
+                pt.bibliography_unclosed_line = stripped.count("\n", 0, bib_m.start()) + 1
             # Split on \bibitem{key}
             item_pat = re.compile(r'\\bibitem\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}')
             positions = [(m.start(), m.end(), m.group(1)) for m in item_pat.finditer(bib_block)]
@@ -483,3 +490,69 @@ def is_jacow_author_name(name: str) -> bool:
 def _parse_author_block(author_raw: str) -> list[str]:
     """Backwards-compatible wrapper returning author names only."""
     return parse_author_block(author_raw)[0]
+
+
+# ---------------------------------------------------------------------------
+# Which .bib entries the paper cites
+# ---------------------------------------------------------------------------
+
+#: Any citing command: \cite, \citep, \parencite, \textcite, \autocite, \footcite,
+#: \nocite, \supercite, an author's own \mycite …, and the multi-cite forms (\cites,
+#: \parencites …), each with its optional [pre][post] notes.
+_CITE_COMMAND = re.compile(r"\\([A-Za-z]*cite[A-Za-z]*)\*?")
+_INPUT_COMMAND = re.compile(r"\\(?:input|include|subfile)\s*\{([^}]+)\}")
+
+
+def _tex_with_inputs(tex_path: Path, seen: set[Path] | None = None, depth: int = 0) -> str:
+    """The .tex file and every file it \\input{}s or \\include{}s, comments removed."""
+    seen = set() if seen is None else seen
+    try:
+        resolved = tex_path.resolve()
+        if resolved in seen or depth > 10:
+            return ""
+        seen.add(resolved)
+        text = "\n".join(_strip_comment(line) for line in
+                         tex_path.read_text(encoding="utf-8", errors="replace").splitlines())
+    except OSError:
+        return ""
+    parts = [text]
+    for m in _INPUT_COMMAND.finditer(text):
+        name = m.group(1).strip()
+        child = (tex_path.parent / name)
+        if not child.suffix:
+            child = child.with_suffix(".tex")
+        parts.append(_tex_with_inputs(child, seen, depth + 1))
+    return "\n".join(parts)
+
+
+def cited_keys(tex_path: Path) -> set[str] | None:
+    """The keys the paper cites, in the .tex file and the files it inputs; None when every
+    entry counts (``\\nocite{*}``, or no citing command found at all)."""
+    text = _tex_with_inputs(tex_path)
+    keys: set[str] = set()
+    found = False
+    for m in _CITE_COMMAND.finditer(text):
+        command = m.group(1)
+        if command.startswith(("newcommand", "renewcommand")):
+            continue
+        i = m.end()
+        multi = command.lower().endswith("cites")
+        groups: list[str] = []
+        while i < len(text):
+            rest = text[i:]
+            arg = re.match(r"\s*(\[[^\]]*\]|\([^)]*\)|\{([^{}]*)\})", rest)
+            if not arg:
+                break
+            i += arg.end()
+            if arg.group(2) is not None:
+                groups.append(arg.group(2))
+                if not multi:
+                    break
+        for group in groups:
+            for key in re.split(r"\s*,\s*", group.strip()):
+                if key == "*":
+                    return None                       # \nocite{*}: every entry prints
+                if key and "#" not in key and "\\" not in key:
+                    keys.add(key)
+                    found = True
+    return keys if found else None

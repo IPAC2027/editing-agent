@@ -171,6 +171,7 @@ This file is intended as an **agent-operational rule set** for linting and minim
 
 ### 4.1 Structural checks
 - **REF-SEC-01**: References section exists and is titled `REFERENCES`.
+- **REF-SEC-02**: A `\begin{thebibliography}` has its `\end{thebibliography}` (LaTeX: the paper does not compile without it).
 - **REF-NUM-01**: Each reference entry begins with `[\d+]`.
 - **REF-NUM-02**: Reference numbers are consecutive, starting at 1.
 - **CITE-TEXT-01**: In-text citations use square brackets.

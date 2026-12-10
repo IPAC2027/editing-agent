@@ -48,24 +48,53 @@ class Label:
 
     @property
     def doi_id(self) -> str:
-        return f"{self.series.upper()}{self.year}"
+        """The conference part of its DOIs as JACoW registered them: IPAC2024,
+        eeFACT2016, CYCLOTRONS2022."""
+        return f"{jacow_series(self.series, self.year)}{self.year}"
+
+
+#: Editions whose DOIs JACoW registered with the series in its own capitals
+#: (the landing pages: jacow.org/eefact2016/doi/JACoW-eeFACT2016-THS2H3.html);
+#: every other edition is in capitals, as Appendix B writes
+#: "doi:10.18429/JACoW-CYCLOTRONS2022-PAPERID" (and RUPAC2018 is too).
+_MIXED_CASE_DOIS = {("Cyclotrons", "2016"), ("Cyclotrons", "2019"), ("eeFACT", "2016"),
+                    ("eeFACT", "2018"), ("eeFACT", "2022"), ("RuPAC", "2016"), ("RuPAC", "2021"),
+                    ("PCaPAC", "2016"), ("PCaPAC", "2018"), ("PCaPAC", "2022")}
+_CAPITAL_DOIS = {("RuPAC", "2018"), ("Cyclotrons", "2022")}
+
+
+def jacow_series(name: str, year: str, written: str = "") -> str:
+    """The series *name* ("EEFACT", "rupac") of a DOI of its *year*'s edition as
+    JACoW registered it: "eeFACT" for eeFACT2016, "RUPAC" for RuPAC2018. For an
+    edition not on record, the author's *written* capitals when they are one of
+    the two forms ("RuPAC", "RUPAC"), else capitals."""
+    canonical = SERIES.get(name.lower(), name)
+    if (canonical, year) in _MIXED_CASE_DOIS:
+        return canonical
+    if written and written in (canonical, canonical.upper()) and \
+            (canonical, year) not in _CAPITAL_DOIS:
+        return written
+    return canonical.upper()
 
 
 #: Long names -> series, for "presented at the 6th International Particle Accelerator Conference".
+#: "Particle Accelerator Conf", "Particle Accelerators Conference", "Part. Accel. Conf.",
+#: "Particle Acc. Conf." — written out, abbreviated, or with a plural.
+_PART_ACCEL_CONF = r"Part(?:icles?|\.)\s*Acc(?:elerators?|el\.?|\.)?\s*Conf"
 LONG_NAMES = (
-    (r"North\s+American\s+Particle\s+Accelerator\s+Conf", "NAPAC"),
-    (r"International\s+Particle\s+Accelerator\s+Conf", "IPAC"),
-    (r"European\s+Particle\s+Accelerator\s+Conf", "EPAC"),
-    (r"Asian\s+Particle\s+Accelerator\s+Conf", "APAC"),
-    (r"Russian\s+Particle\s+Accelerator\s+Conf", "RuPAC"),
-    (r"Particle\s+Accelerator\s+Conf", "PAC"),
+    (r"N(?:orth|\.)\s*Amer(?:ican|\.)\s*" + _PART_ACCEL_CONF, "NAPAC"),
+    (r"Int(?:ernational|l\.?|\.)\s*" + _PART_ACCEL_CONF, "IPAC"),
+    (r"Eur(?:opean|\.)\s*" + _PART_ACCEL_CONF, "EPAC"),
+    (r"Asian\s*" + _PART_ACCEL_CONF, "APAC"),
+    (r"Russ(?:ian|\.)\s*" + _PART_ACCEL_CONF, "RuPAC"),
+    (_PART_ACCEL_CONF, "PAC"),
     (r"Linear\s+Accelerator\s+Conf|\bLinac\s+Conf", "LINAC"),
     (r"Free[\s-]+Electron\s+Laser\s+Conf", "FEL"),
     (r"International\s+Beam\s+Instrumentation\s+Conf", "IBIC"),
     (r"Beam\s+Instrumentation\s+Workshop", "BIW"),
     (r"Accelerator\s+and\s+Large\s+Experimental\s+Physics\s+Control", "ICALEPCS"),
     (r"Computational\s+Accelerator\s+Physics", "ICAP"),
-    (r"RF\s+Superconductivity", "SRF"),
+    (r"RF\s+Supercond(?:uctivity|\.)?", "SRF"),
     (r"High[\s-]+Intensity,?\s+(?:and\s+)?High[\s-]+Brightness\s+Hadron\s+Beams", "HB"),
     (r"Workshop\s+on\s+Beam\s+Cooling", "COOL"),
     (r"Cyclotrons\s+and\s+their\s+Applications", "Cyclotrons"),
@@ -82,6 +111,47 @@ def series_from_name(name: str) -> str:
         if re.search(pattern, name, re.I):
             return series
     return ""
+
+
+def _label_of(series: str, year: str) -> Label | None:
+    series = SERIES.get(series.lower(), series)
+    if len(year) == 2:
+        year = ("19" if int(year) > 60 else "20") + year
+    if not 1960 <= int(year) <= 2040:
+        return None
+    if series == "PAC" and int(year) >= 2016:
+        series = "NAPAC"              # the Particle Accelerator Conference became NA-PAC
+    return Label(series, year)
+
+
+_YEAR_SERIES_RE = re.compile(rf"(?<![\w-])((?:19|20)\d{{2}})\s+(?:IEEE\s+)?({_SERIES_RE})(?![\w])", re.I)
+_SERIES_YEAR_RE = re.compile(rf"(?<![\w-])({_SERIES_RE})\s*(?:Conf(?:erence|\.)?\s*)?"
+                             rf"(?:\(\s*((?:19|20)\d{{2}})\s*\)|((?:19|20)\d{{2}}))(?![\w])", re.I)
+_BARE_SERIES_RE = re.compile(rf"(?:Proc\.?\s*)?(?:of\s+(?:the\s+)?)?({_SERIES_RE})"
+                             rf"(?:\s*\([^()]*\))?\.?", re.I)
+
+
+def label_from_name(name: str, year: str = "") -> Label | None:
+    """The label of a conference written out: "1991 IEEE Particle Accelerator Conf" →
+    PAC’91, "Linac Conf. 1981" → LINAC’81, "EPAC (2000)" → EPAC’00, "1997 PAC" → PAC’97,
+    "2022 N. Amer. Part. Accel. Conf." → NAPAC’22; *year* (the reference's) when the
+    name has none ("Proc. eeFACT", 2016)."""
+    found = label_in(name)
+    if found:
+        return found[0]
+    m = _YEAR_SERIES_RE.search(name)
+    if m:
+        return _label_of(m.group(2), m.group(1))
+    m = _SERIES_YEAR_RE.search(name)
+    if m:
+        return _label_of(m.group(1), m.group(2) or m.group(3))
+    years = re.findall(r"(?<!\d)((?:19|20)\d{2})(?!\d)", name)
+    when = years[0] if len(set(years)) == 1 else year
+    series = series_from_name(name)
+    if not series:
+        bare = _BARE_SERIES_RE.fullmatch(name.strip())
+        series = SERIES[bare.group(1).lower()] if bare else ""
+    return _label_of(series, when) if series and when else None
 
 
 def label_in(text: str) -> tuple[Label, int, int] | None:
@@ -157,6 +227,7 @@ class Paper:
 
 
 _REFDB = "https://refs.jacow.org/internal/text"
+_GARBLED = re.compile(r"[?¿\ufffd]|Ã.|Â|â€")    # mojibake in some records' names
 
 
 def _parse_refdb(name: str, doi: str) -> Paper | None:
@@ -169,6 +240,8 @@ def _parse_refdb(name: str, doi: str) -> Paper | None:
     from src.annexb.names import split_et_al
     authors, p.et_al = split_et_al(m.group("authors"))
     p.authors = [a.strip() for a in re.split(r",\s*(?:and\s+)?|\s+and\s+", authors) if a.strip()]
+    if _GARBLED.search(authors):
+        p.authors, p.et_al = [], False      # the list's own characters are broken: never copy them
     found = label_in(m.group("label"))
     p.label = found[0] if found else None
     rest = m.group("rest").rstrip(".")
@@ -270,14 +343,143 @@ def current() -> Label | None:
     return _CURRENT.get()
 
 
+#: The papers of the current conference, (code, title, authors), as its
+#: ``index.json`` lists them: the paper ID of "…, this conference" by its title.
+_PAPERS: ContextVar[tuple[tuple[str, str, tuple[str, ...]], ...]] = ContextVar(
+    "current_papers", default=())
+
+
 @contextmanager
-def at_conference(label: Label | None):
-    """Prepare a paper of *label*'s conference within this block."""
+def at_conference(label: Label | None, papers=()):
+    """Prepare a paper of *label*'s conference within this block; *papers* are its
+    papers, (code, title, authors), as :func:`papers_of` reads them."""
     token = _CURRENT.set(label)
+    listed = _PAPERS.set(tuple(papers or ()))
     try:
         yield label
     finally:
+        _PAPERS.reset(listed)
         _CURRENT.reset(token)
+
+
+def _title_key(text: str) -> str:
+    import unicodedata
+    text = unicodedata.normalize("NFKD", text)
+    text = re.sub(r"\\[a-zA-Z]+\s*|[{}$]", " ", text)        # LaTeX commands and braces
+    return re.sub(r"\s+", " ", re.sub(r"[^0-9a-z]+", " ", text.lower())).strip()
+
+
+def _family_key(name: str) -> str:
+    return _title_key(name).split(" ")[-1] if name.strip() else ""
+
+
+_MERGED: dict[int, tuple] = {}
+
+
+def _merged(papers: tuple) -> tuple:
+    """*papers* without the student poster session's copies: SUPC009 "First
+    FCC-ee lattice design with nested magnets" is the paper WEPR10 (its
+    proceedings code), listed again for the Sunday session."""
+    import difflib
+
+    if id(papers) in _MERGED and _MERGED[id(papers)][0] is papers:
+        return _MERGED[id(papers)][1]
+    regular = [p for p in papers if not p[0].startswith("SU")]
+    by_key: dict[str, list] = {}
+    for p in regular:
+        by_key.setdefault(_title_key(p[1]), []).append(p)
+    keep = list(regular)
+    for code, title, authors in papers:
+        if not code.startswith("SU"):
+            continue
+        key, families = _title_key(title), {_family_key(a) for a in authors}
+        same = [p for p in by_key.get(key, ()) if families & {_family_key(a) for a in p[2]}]
+        if not same:
+            same = [p for p in regular if families & {_family_key(a) for a in p[2]} and
+                    difflib.SequenceMatcher(None, key, _title_key(p[1])).ratio() >= 0.9]
+        if not same:
+            keep.append((code, title, authors))      # only in the student session
+    out = tuple(keep)
+    _MERGED.clear()
+    _MERGED[id(papers)] = (papers, out)
+    return out
+
+
+def listed_as(code: str, title: str) -> bool:
+    """Whether the current conference lists paper *code* under a title like *title*
+    (False when it does not list *code*)."""
+    import difflib
+
+    for listed_code, listed, _ in _PAPERS.get():
+        if listed_code == code:
+            return difflib.SequenceMatcher(None, _title_key(title),
+                                           _title_key(listed)).ratio() >= 0.6
+    return False
+
+
+def paper_code(title: str, first_author: str = "") -> str:
+    """The code ("TUPG44") of the current conference's paper titled *title*, or "".
+
+    The title written in the reference must be the listed one, ignoring case,
+    accents and punctuation, or within a few letters of it (ratio 0.92, with no
+    other title as close) and then *first_author*'s family name ("Citterio")
+    must be among the paper's authors. A reference to a talk under its working
+    title ("RHIC operation in 2023" for "RHIC Au-Au operation at 100 GeV in
+    Run 23") finds nothing: an ID is never guessed.
+    """
+    import difflib
+
+    papers = _merged(_PAPERS.get())
+    key = _title_key(title)
+    if not papers or len(key) < 12:
+        return ""
+    exact = [code for code, listed, _ in papers if _title_key(listed) == key]
+    if len(set(exact)) == 1:
+        return exact[0]
+    if exact:
+        return ""
+    words = set(key.split())
+    scored = []
+    for code, listed, authors in papers:
+        other = _title_key(listed)
+        if not other or len(words & set(other.split())) < len(words) // 2:
+            continue
+        matcher = difflib.SequenceMatcher(None, key, other, autojunk=False)
+        if matcher.quick_ratio() < 0.92:
+            continue
+        scored.append((matcher.ratio(), code, authors))
+    scored.sort(reverse=True)
+    if not scored or scored[0][0] < 0.92 or (len(scored) > 1 and
+                                             scored[1][0] > scored[0][0] - 0.04):
+        return ""
+    _, code, authors = scored[0]
+    family = _family_key(first_author)
+    if not family or family not in {_family_key(a) for a in authors}:
+        return ""
+    return code
+
+
+def papers_of(folder: Path) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """The papers of the conference a submission *folder* belongs to, from the
+    ``index.json`` of the folder holding the papers (as :func:`conference_of`
+    finds it); () when there is none."""
+    folder = Path(folder).resolve()
+    root = folder.parent.parent if folder.name in ("original", "current") else folder.parent
+    try:
+        recorded = json.loads((root / "index.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ()
+    listed = recorded.get("papers") if isinstance(recorded, dict) else None
+    out = []
+    for paper in listed if isinstance(listed, list) else ():
+        if not isinstance(paper, dict):
+            continue
+        code, title = str(paper.get("code") or ""), str(paper.get("title") or "")
+        persons = paper.get("persons")
+        persons = persons if isinstance(persons, list) else []
+        if code and title:
+            out.append((code, title, tuple(str(x) for x in persons)))
+    return tuple(out)
 
 
 def is_current(text: str) -> bool:
@@ -320,5 +522,6 @@ def conference_of(folder: Path) -> Label | None:
     return None
 
 
-__all__ = ["Label", "label_in", "venue", "find_paper", "refdb_search", "Paper", "SERIES",
-           "LABEL_RE", "at_conference", "conference_of", "current", "is_current"]
+__all__ = ["Label", "label_in", "label_from_name", "jacow_series", "venue", "find_paper", "refdb_search", "Paper", "SERIES",
+           "LABEL_RE", "at_conference", "conference_of", "current", "is_current", "paper_code",
+           "papers_of", "listed_as"]

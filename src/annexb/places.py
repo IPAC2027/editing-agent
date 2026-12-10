@@ -71,6 +71,13 @@ def state(text: str, in_country: str = "") -> str:
         return US_STATES[key]
     if in_country in ("", "Canada") and key in CA_PROVINCES:
         return CA_PROVINCES[key]
+    if in_country == "USA" and len(key) >= 6 and key.isalpha():
+        # "Nashville, Tenessee, USA": a state misspelled, the country written after it
+        import difflib
+        close = difflib.get_close_matches(key, [k for k in US_STATES if len(k) >= 6], n=1,
+                                          cutoff=0.88)
+        if close:
+            return US_STATES[close[0]]
     return ""
 
 

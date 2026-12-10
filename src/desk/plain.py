@@ -366,6 +366,17 @@ EXPLANATIONS: dict[str, Explanation] = {
         ),
         owner=AUTHOR,
     ),
+    "REF-SEC-02": Explanation(
+        "Reference list is not closed",
+        "\\begin{thebibliography} has no \\end{thebibliography}, so LaTeX stops "
+        "with an error and no PDF is produced. Adding \\end{thebibliography} after "
+        "the last reference fixes it.",
+        fixed="the missing \\end{thebibliography} at the end of the reference list",
+        ask=(
+            "Please end the reference list with \\end{thebibliography}."
+        ),
+        owner=EDITOR,
+    ),
     "REF-NUM-01": Explanation(
         "Reference list is empty",
         "The bibliography section exists but contains no entries.",
@@ -878,6 +889,46 @@ EXPLANATIONS: dict[str, Explanation] = {
         "A registry has a DOI that probably belongs to this reference, but not every "
         "detail matched, so it was not added. Check it before using it.",
         owner=EDITOR,
+    ),
+    "REF-PAPER-ID": Explanation(
+        "Paper ID is another paper's",
+        "The JACoW paper ID in the reference belongs to another paper in DataCite's "
+        "record of that conference, so no DOI was added. The ID was probably mistyped "
+        "or copied from a wrong link.",
+        ask="Please check the paper ID in this reference: it belongs to another paper.",
+        owner=AUTHOR,
+    ),
+    "REF-TITLE-RECORD": Explanation(
+        "Title differs from the published one",
+        "The record of the cited paper (its DOI's, or refs.jacow.org's) gives another "
+        "title: the reference may have a shortened, earlier or mistyped title. Records "
+        "have slips too, so nothing was changed.",
+        owner=EDITOR,
+    ),
+    "REF-AUTHOR-RECORD": Explanation(
+        "Authors differ from the published ones",
+        "The record of the cited paper spells an author differently, writes the name in "
+        "another order, does not list an author, or lists more authors than the "
+        "reference. Records have slips too, so nothing was changed.",
+        owner=EDITOR,
+    ),
+    "REF-PLACE": Explanation(
+        "Conference place differs",
+        "The city written is not where the conference named was held: either the "
+        "conference or the place is wrong.",
+        owner=EDITOR,
+    ),
+    "BIB-TYPE": Explanation(
+        "Entry type doubtful",
+        "The .bib entry's type (@article, @inproceedings, …) does not fit what its "
+        "fields contain, and no record settled what the work is.",
+        owner=EDITOR,
+    ),
+    "BIB-UNCITED-01": Explanation(
+        "Uncited bibliography entries",
+        "Some entries of the .bib file are not cited in the paper. They are not printed, "
+        "so they were not checked.",
+        owner=TOOL,
     ),
     "REF-TITLE-CASE": Explanation(
         "Title capitals need a look",

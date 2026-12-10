@@ -134,7 +134,9 @@ def _to_ref(answer: dict, text: str, base: Ref) -> Ref:
         found = conferences.label_in(val("conference"))
         if found:
             r.put("conference", found[0].text, src)
-    if val("proceedings") and not r.conference:
+    if val("proceedings") and not r.conference and not re.fullmatch(
+            r"(?:in\s+)?(?:these|this)\s+(?:proceedings?|conference)", val("proceedings"), re.I):
+        # ("These proceedings" is no proceedings' name: it says the paper is of this conference)
         found = conferences.label_in(val("proceedings"))
         if found:
             r.put("conference", found[0].text, src)
@@ -191,6 +193,10 @@ def read_with_model(text: str) -> tuple[Parsed, Outcome] | None:
     else:
         return None
     r = _to_ref(answer, norm, base.ref)
+    if r.authors and r.category in ("manual", "handbook", "technical_report"):
+        # those layouts print no author: a work with its authors named is a report with
+        # authors (Appendix B), so none of them is left out
+        r.category = "report"
     covered = norm
     for value in answer.values():
         for v in (value if isinstance(value, list) else [value]):

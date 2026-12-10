@@ -318,6 +318,15 @@ def write_reference_records(out_dir: Path, records: list[dict], *, file: str = "
         encoding="utf-8")
 
 
+def _in_entries(edits: list, source: str, keys: set[str] | None) -> list:
+    """The edits that fall inside the entries *keys* names (all of them when None)."""
+    if keys is None:
+        return list(edits)
+    from src.annexb.bib import parse_bib
+    spans = [(e.start, e.end) for e in parse_bib(source) if e.key in keys]
+    return [ed for ed in edits if any(a <= ed.start and ed.end <= b for a, b in spans)]
+
+
 def _merge_bib_edits(field_edits: list, entry_edits: list) -> list:
     """An entry rewritten for jacow.bbx replaces the field-level fixes inside it."""
     spans = [(e.start, e.end) for e in entry_edits]
@@ -350,9 +359,9 @@ def prescreen(
     known throughout, so a reference to another paper of it is written
     "…, paper MOAB01, this conference."
     """
-    from src.annexb.conferences import at_conference, conference_of
+    from src.annexb.conferences import at_conference, conference_of, papers_of
 
-    with at_conference(conference_of(folder)):
+    with at_conference(conference_of(folder), papers_of(folder)):
         return _prescreen(folder, llm=llm, compile=compile, git=git)
 
 
@@ -372,6 +381,11 @@ def _prescreen(folder: Path, *, llm: bool, compile: bool, git: bool) -> Paper:
 
     # --- Parse -----------------------------------------------------------
     paper = latex_parser.parse_latex(tex_path)
+    # Only the entries the paper cites print (biblatex and BibTeX alike), so only they
+    # are checked: a shared .bib of a thousand entries is not looked up for a dozen cites.
+    from src.annexb.bib import cited_entries
+    cited = latex_parser.cited_keys(tex_path)
+    printing: dict[Path, set[str] | None] = {}
     for path in bib_paths:
         existing = {ref.key for ref in paper.references}
         try:
@@ -384,9 +398,25 @@ def _prescreen(folder: Path, *, llm: bool, compile: bool, git: bool) -> Paper:
                         "its entries were not checked.",
             ))
             continue
+        try:
+            keep = cited_entries(path.read_text(encoding="utf-8", errors="replace"), cited)
+        except Exception:  # noqa: BLE001 — not sure which print: every entry is checked
+            keep = None
+        printing[path] = keep
+        uncited = [ref.key for ref in entries if keep is not None and ref.key not in keep]
         for ref in entries:
-            if ref.key not in existing:
+            if ref.key not in existing and (keep is None or ref.key in keep):
                 paper.references.append(ref)
+        if uncited:
+            paper.findings.append(Finding(
+                check_id="BIB-UNCITED-01",
+                severity=Severity.INFO,
+                message=f"{len(uncited)} of the {len(entries)} entries in {path.name} are not "
+                        "cited in the paper, so they do not print; they were not checked: "
+                        + ", ".join(uncited[:10])
+                        + (f", and {len(uncited) - 10} more" if len(uncited) > 10 else "")
+                        + ".",
+            ))
 
     # --- Checks (findings: things a human decides) ------------------------
     template_checks.run_all(paper)
@@ -542,13 +572,15 @@ def _prescreen(folder: Path, *, llm: bool, compile: bool, git: bool) -> Paper:
         # Each entry's fields set so that jacow.bbx prints Appendix B's layout (src.annexb.bib).
         from src.annexb.bib import bib_edits
         bib_records: list[dict] = []
+        keep = printing.get(bib_path)
         entry_edits, entry_findings = bib_edits(bib_source, file=bib_path.name,
                                                 lookups=not _offline_refs(), llm=llm,
-                                                records=bib_records)
+                                                records=bib_records, keys=keep)
         paper.findings.extend(entry_findings)
         bib_editset, _ = EditSet.build(
             bib_source, bib_path.name,
-            _merge_bib_edits(bib_field_edits(bib_source, file=bib_path.name), entry_edits),
+            _merge_bib_edits(_in_entries(bib_field_edits(bib_source, file=bib_path.name),
+                                         bib_source, keep), entry_edits),
         )
         # Ids of their own, so a decision on the .bib never lands on a .tex edit.
         for edit in bib_editset.edits:

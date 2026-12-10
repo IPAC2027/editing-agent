@@ -101,12 +101,13 @@ ANNEX_C_ERRATA = {
 _lock = threading.Lock()
 _annex: dict[str, str] | None = None
 _annex_abbrevs: set[str] = set()
+_annex_full_words: set[str] = set()      # every word of Annex C's full names
 
 
 def _key(name: str) -> str:
     name = re.sub(r"<[^>]+>", "", name)
     name = name.replace("&", " and ").replace("–", "-").lower()
-    name = re.sub(r"^\s*the\s+", "", name)
+    name = re.sub(r"^\s*(?:the|il|la|le|les|lo|el|der|die|das)\s+", "", name)   # "Il Nuovo Cimento"
     name = re.sub(r"[.,:;()\"“”']", " ", name)
     name = re.sub(r"\s*-\s*", " ", name)
     return re.sub(r"\s+", " ", name).strip()
@@ -130,6 +131,7 @@ def annex_c() -> dict[str, str]:
             printed, full = m.group(1).strip(), m.group(2).strip()
             abbreviation = ANNEX_C_ERRATA.get(printed, printed)
             _annex_abbrevs.add(abbreviation)
+            _annex_full_words.update(_key(full).split())
             for name in (full, full.split(":")[0], abbreviation, printed):
                 table.setdefault(_key(name), abbreviation)
         for k, v in _VARIANTS.items():
@@ -221,7 +223,105 @@ def _jabref_table() -> dict[str, str]:
                     pass
         _jabref = table
         _jabref_abbrevs = set(table.values())
+        _jabref_by_key.clear()
+        for abbreviation in _jabref_abbrevs:
+            k = _key(abbreviation)
+            old = _jabref_by_key.get(k)
+            if old is None or (abbreviation.count("."), -abbreviation.count(",")) > \
+                    (old.count("."), -old.count(",")):
+                # the dotted form, when two are listed; "J. Vac. Sci. Technol. A", not
+                # "J. Vac. Sci. Technol., A"
+                _jabref_by_key[k] = abbreviation
         return table
+
+
+#: JabRef's abbreviations by their key (no periods, no case): "comput phys commun" ->
+#: "Comput. Phys. Commun.".
+_jabref_by_key: dict[str, str] = {}
+
+
+def _dotted(written: str, key: str, online: bool) -> str:
+    """The lists' own form of an abbreviation written without its periods or spaces
+    ("Comput Phys Commun", "Med Phys", "Phys.Rev X"), or ""."""
+    if not re.search(r"\b[A-Z][a-z]{0,8}\b(?!\.)|\.\S", written):
+        return ""
+    if online:
+        _jabref_table()
+        dotted = _jabref_by_key.get(key, "")
+        # only the periods (and spaces) the author left out, never a comma or a word more
+        if dotted and dotted != written and "." in dotted and \
+                re.sub(r"[.\s]", "", dotted).lower() == re.sub(r"[.\s]", "", written).lower():
+            return dotted
+    return _with_periods(written)
+
+
+_word_marks: dict[str, list[int]] | None = None
+
+
+def _abbreviation_words() -> dict[str, list[int]]:
+    """Each word of the lists' abbreviations: [times written with a period, without]
+    ("Phys": [many, 0], "Methods": [0, many])."""
+    global _word_marks
+    with _lock:
+        if _word_marks is not None:
+            return _word_marks
+    annex_c()
+    marks: dict[str, list[int]] = {}
+    for abbreviation in list(_annex_abbrevs) + list(_jabref_abbrevs):
+        for word in abbreviation.split():
+            bare = word.rstrip(".:,")
+            if bare.isalpha():
+                marks.setdefault(bare, [0, 0])[0 if word.rstrip(":,").endswith(".") else 1] += 1
+    with _lock:
+        _word_marks = marks
+    return marks
+
+
+_whole_counts: dict[str, int] | None = None
+
+
+def _full_name_words() -> dict[str, int]:
+    """How often each word is in the journals' full names (Annex C's, JabRef's), lower case."""
+    global _whole_counts
+    if _whole_counts is None:
+        annex_c()
+        counts: dict[str, int] = {w: 1 for w in _annex_full_words}
+        for key in (_jabref or {}):
+            for w in key.split():
+                counts[w] = counts.get(w, 0) + 1
+        _whole_counts = counts
+    return _whole_counts
+
+
+#: Words of a full title, not of an abbreviation (ISO 4 leaves them out)
+_TITLE_WORDS = re.compile(r"\b(?:of|the|for|and|in|on|an|to|with|[Oo]f|The|For|And|In|On|An|To|With)\b")
+
+
+def _with_periods(written: str) -> str:
+    """An abbreviation written with no periods ("Nat Rev Phys", "Radiat Detect Technol
+    Methods") with them where the lists put them: "Nat. Rev. Phys.", "Radiat. Detect.
+    Technol. Methods"; "" when no word is a shortened one, or the name is a full title
+    ("Progress In Electromagnetics Research"). A word gets its period only when the lists
+    write it shortened far more often than whole ("Med." 189 times, "Med" once): "Methods",
+    "Data", "Electron" (Electron. Lett., IEEE Trans. Electron Devices) stay as written."""
+    words = written.split()
+    if "." in written or len(words) < 2 or _TITLE_WORDS.search(written) or \
+            not all(w[:1].isupper() for w in words):
+        return ""
+    marks = _abbreviation_words()
+    whole = _full_name_words()
+    out, changed = [], False
+    for word in words:
+        dotted, bare = marks.get(word, [0, 0])
+        # a capital letter alone goes by the counts too: "J." (2211 to 1) takes its period,
+        # a series letter ("Phys Rev A": "A" bare 126 times) does not; "CA", "EPJ" never
+        if word.isalpha() and (len(word) == 1 or not word.isupper()) and dotted and \
+                bare + whole.get(word.lower(), 0) <= max(1, dotted // 10):
+            out.append(word + ".")
+            changed = True
+        else:
+            out.append(word)
+    return " ".join(out) if changed else ""
 
 
 # ---------------------------------------------------------------------------
@@ -242,9 +342,123 @@ def looks_abbreviated(name: str) -> bool:
     return bool(re.search(r"\b[A-Z][a-z]{0,8}\.(?:\s|$)", name)) or name.isupper()
 
 
+_CONNECTORS = {"of", "and", "in", "on", "for", "the", "&", "de", "der", "für", "fur", "a", "b",
+               "c", "d", "e"}
+
+
+def listed(name: str) -> bool:
+    """*name* is a journal JabRef's lists have (in full or abbreviated); False offline,
+    when the lists were never downloaded."""
+    from src.references import cache_dir
+    if _jabref is None and not (cache_dir() / "jabref_journals.json").exists():
+        return False
+    table = _jabref_table()
+    key = _key(name)
+    return key in table or key in _jabref_by_key
+
+
+def annex_c_knows(name: str) -> bool:
+    """*name* is a journal Annex C lists (in full, abbreviated, or a usual variant)."""
+    written = re.sub(r"\s+", " ", name).strip(" ,;")
+    return bool(written) and _key(written) in annex_c()
+
+
+def is_journal_name(name: str) -> bool:
+    """*name* is a journal's name, not a title: one Annex C (or its usual variants)
+    knows, or an abbreviation of capitalised words ("Phys. Rev. ST Accel. Beams",
+    "Ann. Nucl. Energy", "NIM B", "PRAB") — never "Overview of the FLUKA code"."""
+    written = re.sub(r"\s+", " ", name).strip(" ,;")
+    if not written:
+        return False
+    if _key(written) in annex_c():
+        return True
+    words = written.split()
+    if len(words) > 8 or not looks_abbreviated(written):
+        return False
+    return all(w[0].isupper() or not w[0].isalpha() or w.lower().strip(".:") in _CONNECTORS
+               for w in words)
+
+
+def _misspelt(key: str, known: str) -> bool:
+    """*key* is *known* with a word misspelt ("instrumentaion"), not another journal of
+    the family ("european physical journal plus" is not "… journal d")."""
+    mine, theirs = key.split(), known.split()
+    if len(mine) != len(theirs):
+        return False
+    differ = [(a, b) for a, b in zip(mine, theirs) if a != b]
+    return len(differ) <= 1 and all(
+        min(len(a), len(b)) >= 4 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.75
+        for a, b in differ)
+
+
+def _no_series_period(abbreviation: str) -> str:
+    """"Proc. R. Soc. London A." -> "Proc. R. Soc. London A": a series letter at the end
+    takes no period (the lists write "A" bare 126 times, with one 7), unlike "J."
+    ("Eur. Phys. J.", "Astrophys. J."); nor a comma before it (JabRef's "J. Vac. Sci.
+    Technol., A", "Mater. Sci. Eng., A": ISO 4 writes "J. Vac. Sci. Technol. A")."""
+    abbreviation = re.sub(r"\.,\s+([A-Z])$", r". \1", abbreviation)
+    m = re.search(r"\s([A-Z])\.$", abbreviation)
+    if m:
+        dotted, bare = _abbreviation_words().get(m.group(1), [0, 0])
+        if bare > dotted:
+            return abbreviation[:-1]
+    return abbreviation
+
+
+_full_by_abbreviation: dict[str, list[str]] | None = None
+
+
+def full_names(name: str, *, online: bool = True) -> list[str]:
+    """The full names a journal written short may stand for ("Front. Phys." ->
+    "Frontiers in Physics"), as Annex C and JabRef's lists give them: a registry's search
+    by the journal's name knows only the full one. A name already written out is itself."""
+    global _full_by_abbreviation
+    written = re.sub(r"\s+", " ", name).strip(" ,;")
+    if not written:
+        return []
+    annex_c()
+    jabref = _jabref_table() if online else {}
+    with _lock:
+        if _full_by_abbreviation is None or (online and not _full_by_abbreviation.get("", [])):
+            table: dict[str, list[str]] = {"": ["jabref"] if jabref else []}
+            try:
+                lines = _ANNEX_C_FILE.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                lines = []
+            for line in lines:
+                m = re.match(r"\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$", line)
+                if not m or m.group(1) in ("Abbreviation",) or set(m.group(1)) <= {"-"}:
+                    continue
+                printed, full = m.group(1).strip(), m.group(2).strip()
+                for abbreviation in {printed, ANNEX_C_ERRATA.get(printed, printed)}:
+                    table.setdefault(_key(abbreviation), []).append(full)
+            for full_key, abbreviation in jabref.items():
+                names = table.setdefault(_key(abbreviation), [])
+                if full_key not in (_key(n) for n in names):
+                    names.append(full_key)
+            _full_by_abbreviation = table
+        table = _full_by_abbreviation
+    out: list[str] = []
+    if not looks_abbreviated(written):
+        out.append(written)
+    for key in dict.fromkeys((_key(written), _key(abbreviate(written, online=online)[0]))):
+        for full in table.get(key, []) if key else []:
+            if _key(full) not in (_key(x) for x in out):
+                out.append(full)
+    return out
+
+
 def abbreviate(name: str, *, record_short: str = "", online: bool = True
                ) -> tuple[str, str, str]:
     """(the journal as Appendix B prints it, where that came from, a note for the editor)."""
+    abbr, source, note = _abbreviate(name, record_short=record_short, online=online)
+    if source and source != "Annex C":
+        abbr = _no_series_period(abbr)
+    return abbr, source, note
+
+
+def _abbreviate(name: str, *, record_short: str = "", online: bool = True
+                ) -> tuple[str, str, str]:
     written = re.sub(r"\s+", " ", name).strip(" ,;")
     written = re.sub(r"^(?:in|In)\s+", "", written)
     if not looks_abbreviated(written):
@@ -260,11 +474,17 @@ def abbreviate(name: str, *, record_short: str = "", online: bool = True
     if short_key in table:
         return table[short_key], "Annex C", ""
     close = [c for c in difflib.get_close_matches(key, list(table), n=3, cutoff=0.9)
-             if abs(len(c) - len(key)) <= 3]
+             if abs(len(c) - len(key)) <= 3 and _misspelt(key, c)]
     if close and (len(close) == 1 or table[close[0]] == table[close[1]]) and len(key) > 8:
         return table[close[0]], "Annex C", f"“{written}” read as {table[close[0]]} (a typo)"
     abbreviated = looks_abbreviated(written)
     jabref = _jabref_table() if online else {}
+    if key not in jabref:
+        dotted = _dotted(written, key, online)
+        if dotted:
+            listed = _key(dotted) in table or dotted in _jabref_abbrevs
+            return dotted, ("Annex C" if _key(dotted) in table else "JabRef" if listed
+                            else "ISO 4"), ""
     if abbreviated:
         # Already abbreviated: abbrevIso would garble it ("Prog, Theor, Exp, Phys").
         if written in _jabref_abbrevs:
@@ -287,4 +507,5 @@ def abbreviate(name: str, *, record_short: str = "", online: bool = True
     return written, "", f"journal “{written}” has no ISO 4 abbreviation in Annex C or online"
 
 
-__all__ = ["abbreviate", "annex_c", "in_annex_c", "abbreviso", "looks_abbreviated"]
+__all__ = ["abbreviate", "full_names", "annex_c", "annex_c_knows", "listed", "in_annex_c", "abbreviso",
+           "looks_abbreviated", "is_journal_name"]

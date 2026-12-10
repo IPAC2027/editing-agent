@@ -81,6 +81,13 @@ def _sentence_case(title: str) -> tuple[str, list[str]]:
         log.debug("ignored", exc_info=True)
         return title, []
     text, unsure = report.text, list(report.unsure)
+    # a symbol that begins the title or follows a colon is no word to capitalise:
+    # "Higgs production: e+e− → H", "pH", "eRHIC", "nTOF"
+    for m in re.finditer(r"(?:^|(?<=[:?]\s))([a-zα-ω](?:[+\-−^_\d][^\s]*|[A-Z]\w*))", title):
+        symbol = m.group(1)
+        if not re.fullmatch(r"[a-z]-[a-z]{2,}.*", symbol):          # ("x-ray" is a word)
+            text = re.sub(rf"(?:^|(?<=[:?]\s)){re.escape(symbol[0].upper() + symbol[1:])}"
+                          rf"(?=[\s,.;:)]|$)", lambda _m, w=symbol: w, text, count=1)
     # a name's possessive keeps its capital: "Green's functions", "Maxwell’s equations"
     for word in re.findall(r"\b[A-Z][a-z]+['’]s\b", title):
         text = re.sub(rf"\b{re.escape(word.lower())}\b", word, text)
@@ -108,7 +115,24 @@ def normalise(r: Ref, out: Outcome, *, online: bool) -> None:
     if r.book and r.category in ("book", "book_chapter"):
         pass                                      # book titles keep their capitals
     if r.journal_written and r.category in ("journal", "accepted"):
-        abbr, source, note = journals.abbreviate(r.journal_written, online=online)
+        # "European Physical Journal Special Topics 229", "Phys. Rev. E.1996": the volume
+        # or the year written into the journal's name
+        # (a full stop after a word, not after a number: "Radiation Measurements 45.10")
+        tail = re.fullmatch(r"(.*?(?:[A-Za-z)]|(?<=[A-Za-z])\.))\s*(?:(?<=\.)|\s)\s*(\d{1,4}[A-Z]?)",
+                            r.journal_written.strip())
+        if tail and len(tail.group(1).split()) >= 2:
+            number = tail.group(2)
+            if re.fullmatch(r"(?:19|20)\d{2}", number):
+                if not r.year or r.year == number:
+                    r.journal_written = tail.group(1)
+                    r.put("year", number, "text")
+            elif not r.volume or r.volume == number:
+                r.journal_written = tail.group(1)
+                r.put("volume", number, "text")
+        if r.source.get("category", "").startswith("doubtful"):
+            abbr, source, note = r.journal_written, "", ""   # "CERN, Geneva" is no journal to abbreviate
+        else:
+            abbr, source, note = journals.abbreviate(r.journal_written, online=online)
         r.put("journal", abbr, source or "text")
         if note:
             out.problems.append(Problem("REF-JOURNAL", note[0].upper() + note[1:] + ".",
@@ -119,15 +143,29 @@ def normalise(r: Ref, out: Outcome, *, online: bool) -> None:
             r.conference = found[0].text
             if not r.year and r.category.startswith("conference"):
                 r.put("year", found[0].year, "conference label")      # IPAC’23 was in 2023
-    elif r.proceedings and r.year and r.category.startswith("conference"):
-        series = conferences.series_from_name(r.proceedings)
-        if series:
-            r.put("conference", conferences.Label(series, r.year).text, "conference name")
+    elif not r.proceedings and r.category == "conference" and re.match(
+            r"10\.18429/JACoW-[A-Za-z]+[-_]?\d{4}-", r.doi, re.I):
+        found = conferences.label_in(re.sub(r"(?i)^10\.18429/JACoW-([A-Za-z]+)[-_]?(\d{4})-.*",
+                                            r"\1 \2", r.doi))
+        if found:
+            r.put("conference", found[0].text, "DOI")
+            out.changes.append(f"conference written by its label, from the DOI: {r.conference}")
+    elif r.proceedings and r.category.startswith("conference"):
+        label = conferences.label_from_name(re.sub(r"^Proc\.\s*", "", r.proceedings), r.year)
+        if label:
+            r.put("conference", label.text, "conference name")
             out.changes.append(f"conference written by its label: {r.proceedings} → "
                                f"{r.conference}")
+            if not r.year:
+                r.put("year", label.year, "conference label")
+    if r.category.startswith("conference"):
+        from src.annexb.classify import settle_current
+        settle_current(r, out)
     if r.proceedings and r.conference:
         # The short form is enough (Appendix B): "in Proc. IPAC’23"
         r.proceedings = ""
+    if r.issue:
+        r.issue = re.sub(r"\b0+(?=\d)", "", r.issue)             # "no.02" is no. 2
     if r.month:
         r.month = "-".join(month_abbr(m) if re.match(r"[A-Za-z]{3}", m) else m
                            for m in r.month.split("-"))
@@ -140,6 +178,11 @@ def normalise(r: Ref, out: Outcome, *, online: bool) -> None:
         a, _, b = r.pages.partition("-")
         if b and a == b:
             r.pages = a
+        elif a.isdigit() and b.isdigit() and len(b) < len(a) and \
+                int(a[:len(a) - len(b)] + b) > int(a):
+            # a range written short ("1931-6", "253-69"): pages in full
+            r.pages = f"{a}-{a[:len(a) - len(b)]}{b}"
+            out.changes.append(f"pages written in full: {a}-{b} → {r.pages}")
     if r.doi:
         from src.refcheck.doi import display
         r.doi = display(r.doi, r.doi)
@@ -211,12 +254,55 @@ def _dropped(p: Parsed, r: Ref) -> list[str]:
 
 def build(text: str, *, online: bool = True,
           record_type: str = "") -> tuple[Parsed, Outcome]:
-    """Parse, classify and normalise one reference (no registry asked yet)."""
+    """Parse, classify and normalise one reference (no registry asked yet). A reference
+    the parser cannot read as written is tried once more in IEEE's order, when it is in
+    one of the other citation styles (:mod:`src.annexb.styles`)."""
+    from src.annexb.reader import needs_reader
+    from src.annexb.styles import restyle
+
+    p, out = _build(text, text, online=online, record_type=record_type)
+    if not needs_reader(p, out) and not _name_as_title(out.ref.title):
+        return p, out
+    try:
+        other = restyle(normalize(text))
+    except Exception:  # noqa: BLE001 — the reference stays as the parser read it
+        log.debug("ignored", exc_info=True)
+        other = None
+    if other:
+        q, alt = _build(other[0], text, online=online, record_type=record_type)
+        if alt.ref.category and alt.ref.title and alt.ref.authors and q.authors_ok and \
+                not _name_as_title(alt.ref.title):
+            alt.changes.append(f"read as a reference in {other[1]} style")
+            return q, alt
+    return p, out
+
+
+def _name_as_title(title: str) -> bool:
+    """The "title" read begins with an author, or is one: "Wang Q. Simulation of the beam
+    halo" (the last name of a list written family name first), "Zhang"."""
+    title = title.strip("“”\" ")
+    if not title:
+        return False
+    if len(title.split()) == 1:
+        return bool(re.fullmatch(r"[A-Z][a-zà-ÿ'’\-]+", title))
+    head = re.match(r"([^;“”\"]{2,80});\s+\S", title)
+    if head:
+        # "Padmore, Siddharth Karkare; Theory of photoemission …": the authors end at the
+        # semicolon (AIP's "Cite" layout)
+        from src.annexb.names import parse_authors
+        names, _, ok = parse_authors(head.group(1))
+        if ok and names:
+            return True
+    return bool(re.match(r"(?:and\s+)?[A-Z][\w'’\-]+,?\s+(?:[A-Z]\.?\s?){1,3}[.,]\s+\S", title))
+
+
+def _build(text: str, original: str, *, online: bool, record_type: str
+           ) -> tuple[Parsed, Outcome]:
     p = parse(text)
     category = classify(p, record_type=record_type)
     r = p.ref
     r.category = category
-    out = Outcome(original=text, ref=r, category=category)
+    out = Outcome(original=original, ref=r, category=category)
     if not category:
         return p, out
     assign(p, category, normalize(text))
@@ -248,12 +334,13 @@ def _normalised(raw: Ref, r: Ref, original: str = "") -> list[str]:
                    + (f" ({src})" if src and src != "text" else ""))
     if r.category == "journal" and r.volume and absent(f"vol. {r.volume}"):
         out.append("“vol.”, “no.”, “p.” written out")
-    if raw.conference and raw.conference.replace("'", "’") != r.conference:
+    if raw.conference and r.conference and raw.conference.replace("'", "’") != r.conference:
         out.append(f"conference label {r.conference}")
     elif r.conference and absent(f"Proc. {r.conference}") and r.category == "conference":
         out.append(f"“in Proc. {r.conference}”")
     if raw.proceedings and not r.proceedings and r.conference:
-        out.append(f"proceedings written short: in Proc. {r.conference}")
+        out.append(f"proceedings written short: in Proc. {r.conference}"
+                   if r.category == "conference" else f"conference written {r.conference}")
     if r.month and absent(r.month):
         out.append(f"month written {r.month}")
     if r.state and absent(f", {r.state},"):
@@ -282,7 +369,12 @@ def finish(p: Parsed, out: Outcome) -> Outcome:
         return out
     out.category = r.category
     if out.raw is not None:
-        out.changes = _normalised(out.raw, r, out.original) + out.changes
+        notes = _normalised(out.raw, r, out.original)
+        if any(c.startswith(("journal corrected from", "written as a journal article"))
+               for c in out.changes):
+            # the journal is the DOI's record's, not the author's abbreviated
+            notes = [n for n in notes if not n.startswith("journal abbreviated")]
+        out.changes = notes + out.changes
     out.text = categories.render(r)
     out.latex = categories.render(r, latex=True)
     out.missing = categories.missing(r)
@@ -321,13 +413,56 @@ def format_reference(text: str, *, lookups: bool = True, llm: bool | None = None
         kind = _record_type(out.ref.doi)              # the DOI's record says what it is
         if kind:
             p, out = build(text, online=lookups, record_type=kind)
-    if needs_reader(p, out) and llm:
-        q = read_with_model(text)
-        if q is not None:
-            p, out = q
+    asked = needs_reader(p, out) and bool(llm)
     if lookups and out.ref.category:
         complete(p, out, llm=llm)
-    return finish(p, out)
+    out = finish(p, out)
+    if asked:
+        # the model's reading, taken through the same registries and layout, and kept
+        # only when it loses nothing the rules' reading had
+        q = read_with_model(text)
+        if q is not None:
+            mp, mout = q
+            if lookups and mout.ref.category:
+                complete(mp, mout, llm=llm)
+            mout = finish(mp, mout)
+            lost = model_loses(out, mout)
+            if not lost:
+                return mout
+            log.debug("model reading not used (%s): %s", "; ".join(lost), text[:80])
+    return out
 
 
-__all__ = ["format_reference", "build", "finish", "normalise", "PRINTS"]
+#: A kind that says the work is not published; the rules' "published" is not given up for it.
+_NOT_PUBLISHED = {"conference_unpublished", "unpublished", "private", "submitted", "accepted"}
+
+
+def model_loses(rules: Outcome, model: Outcome) -> list[str]:
+    """What the model's reading of a reference would lose of the rules' reading, both
+    completed: an identifier or a number the rules had and the model has not (the DOI,
+    the pages, the paper ID, the volume, the year, the title), "this conference", a
+    published paper turned unpublished, or more of the same layout left missing. Empty
+    when the model's reading may replace the rules'."""
+    a, b = rules.ref, model.ref
+    lost: list[str] = []
+    if not b.category:
+        return ["no kind"]
+    if not a.category:
+        return lost                   # the rules read nothing: nothing to lose
+    for name in ("doi", "pages", "volume", "year", "title", "arxiv"):
+        if getattr(a, name) and not getattr(b, name):
+            lost.append(name)
+    if a.doi and b.doi and a.doi.lower() != b.doi.lower():
+        lost.append("another DOI")
+    if a.paper_id and not a.doi and not (b.paper_id or b.doi):
+        lost.append("paper ID")
+    if a.category == "conference_current" and b.category != "conference_current":
+        lost.append("this conference")
+    if a.category not in _NOT_PUBLISHED and b.category in _NOT_PUBLISHED:
+        lost.append("published")
+    if a.category == b.category and len(model.missing) > len(rules.missing):
+        lost.append("more missing")
+    return lost
+
+
+__all__ = ["format_reference", "build", "finish", "normalise", "model_loses", "PRINTS"]

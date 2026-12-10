@@ -303,6 +303,14 @@ _LATEX_TO_PLAIN = (
     (re.compile(r"\\textquoteleft(?:\{\})?\s*"), "\u2018"),
     (re.compile(r"\\textquoteright(?:\{\})?"), "\u2019"),
     (re.compile(r"\\enquote\*?\{([^{}]*)\}"), "\u201c\\1\u201d"),
+    (re.compile(r"\\say\{([^{}]*)\}"), "\u201c\\1\u201d"),           # (dirtytalk's \say{Title})
+    # A number set bold in maths, the volume: $\boldsymbol{17}$, $\mathbf{17}$, $\bf 17$.
+    (re.compile(r"\$\s*(?:\{\s*)?(?:\\(?:boldsymbol|mathbf|bm|textbf|mathrm|bf)\b\s*)?\{?\s*(\d+)"
+                r"\s*\}?\s*\}?\s*\$"), r"\1"),
+    # A link to the DOI around the journal and its numbers (never around a title alone): the
+    # DOI is the reference's.
+    (re.compile(r"\\href\{\s*https?://(?:dx\.)?doi\.org/(10\.[^}\s]+)\}\{((?!10\.\d{4})(?=[^{}]*\d)(?:(?!10\.\d{4})[^{}])*)\}"),
+     r"\2 doi:\1"),
     (re.compile(r"\\doi\{([^}]*)\}"), r"doi:\1"),
     (re.compile(r"\\url\{([^}]*)\}"), r"\1"),
     (re.compile(r"\\href\{[^}]*\}\{([^{}]*)\}"), r"\1"),
@@ -312,7 +320,7 @@ _LATEX_TO_PLAIN = (
     (re.compile(r"\\(?:it|bf|em|sl|sc|rm|tt|itshape|bfseries|upshape|normalfont)\b\s*"), ""),
     (re.compile(r"\\newblock\b\s*"), ""),
     (re.compile(r"\\\\(?:\[[^\]]*\])?"), " "),           # \\ line breaks
-    (re.compile(r"\\[ ,;:!/]"), " "),                        # \  \, \; spaces
+    (re.compile(r"\\(?:[ ,;:!/]|(?=\s))"), " "),             # \  \, \; spaces (a \ at a line end)
     (re.compile(r"``"), "\u201c"), (re.compile(r"''"), "\u201d"),
     (re.compile(r"(?<!\\)~"), " "), (re.compile(r"---"), "\u2014"), (re.compile(r"--"), "\u2013"),
     (re.compile(r"\\([&%#_$])"), r"\1"),

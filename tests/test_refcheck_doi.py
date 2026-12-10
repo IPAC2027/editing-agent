@@ -452,3 +452,169 @@ def test_without_a_title_a_possible_doi_must_have_the_volume_and_page():
                    surnames=["Byrd"], year=2002, volume="89", page="224801",
                    type="journal-article", container="Physical Review Letters")
     assert D.loose_match(f, right)[0]
+
+
+# ---------------------------------------------------------------------------
+# Finding the DOIs IPAC'24's editors found
+# ---------------------------------------------------------------------------
+
+def test_an_article_number_is_the_same_paper_whatever_pages_the_record_gives():
+    f = D.fields_of("P. Ferracin et al., “The HL-LHC low-beta quadrupole magnet MQXF: From short "
+                    "models to long prototypes”, IEEE Trans. Appl. Supercond., vol. 29, no. 5, "
+                    "p. 4001309, 2019.", "journal")
+    ieee = D.Work("10.1109/tasc.2019.2895908", title="The HL-LHC Low-β Quadrupole Magnet MQXF: "
+                  "From Short Models to Long Prototypes", surnames=["Ferracin"], year=2019,
+                  volume="29", page="1-9", type="journal-article",
+                  container="IEEE Transactions on Applied Superconductivity")
+    assert D.match(f, ieee) == (True, "")                  # "1-9": the article's own pages
+    numbered = D.Work("10.1/x", title=ieee.title, surnames=["Ferracin"], year=2019, volume="29",
+                      page="11-19", article="4001309", type="journal-article")
+    assert D.match(f, numbered) == (True, "")
+    other = D.Work("10.1/y", title=ieee.title, surnames=["Ferracin"], year=2019, volume="29",
+                   page="11-19", type="journal-article")
+    assert not D.match(f, other)[0]
+
+
+def test_a_first_author_one_slip_off_is_still_the_paper_with_the_records_title():
+    f = D.fields_of("S. Nagatisev et al., “Experimental demonstration of relativistic electron "
+                    "cooling”, Phys. Rev. Lett., vol. 96, p. 044801, Jan. 2006.", "journal")
+    w = D.Work("10.1103/physrevlett.96.044801", title="Experimental Demonstration of "
+               "Relativistic Electron Cooling", surnames=["Nagaitsev", "Broemmelsiek"], year=2006,
+               volume="96", page="044801", type="journal-article")
+    assert D.match(f, w) == (True, "")
+    stranger = D.Work("10.1/z", title=w.title, surnames=["Kim"], year=2006, volume="96",
+                      page="044801", type="journal-article")
+    assert not D.match(f, stranger)[0]
+
+
+def test_a_paper_the_bibliographic_query_buries_is_found_by_its_title(monkeypatch):
+    right = article("10.1038/nphoton.2007.76", "Operation of a free-electron laser from the extreme "
+                    "ultraviolet to the water window", "Ackermann", 2007, "Nature Photonics", 1,
+                    "336-342")
+    junk = article("10.4161/bact.1.4.17280", "The first phage electron micrographs", "Ackermann",
+                   2011, "Bacteriophage", 1, "225-227")
+    asked = []
+
+    def get(url, params=None, service="crossref"):
+        asked.append(dict(params or {}))
+        if url == "https://api.crossref.org/works":
+            return 200, {"message": {"items": [right] if "query.title" in params else [junk]}}
+        if url == "https://api.datacite.org/dois":
+            return 200, {"data": []}
+        raise AssertionError(url)
+
+    monkeypatch.setattr(D, "_get", get)
+    report = D.check("W. Ackermann et al., “Operation of a free-electron laser from the extreme "
+                     "ultraviolet to the water window”, Nat. Photonics, vol. 1, p. 336, 2007.",
+                     "journal")
+    assert (report.status, report.doi) == ("found", "10.1038/nphoton.2007.76")
+    title_query = next(p for p in asked if "query.title" in p)
+    assert title_query["filter"] == "from-pub-date:2005,until-pub-date:2008"
+
+
+def test_the_article_is_taken_over_its_report_its_reprint_or_its_withdrawal(monkeypatch):
+    title = "Commissioning of the advanced rare isotope separator ARIS at FRIB"
+    paper = article("10.1016/j.nimb.2023.04.025", title, "Portillo", 2023,
+                    "Nuclear Instruments and Methods in Physics Research Section B", 540, "151-157")
+    withdrawn = article("10.1016/j.nimb.2023.04.022", "WITHDRAWN: " + title, "Portillo", 2023,
+                        "Nuclear Instruments and Methods in Physics Research Section B", 540,
+                        "168-173")
+    report = article("10.2172/1", title, "Portillo", 2023, "", "", "", kind="report")
+    registry(monkeypatch, search=[report, withdrawn, paper])
+    found = D.check(f"M. Portillo et al., “{title}”, Nucl. Instrum. Methods Phys. Res. B, vol. 540, "
+                    "Jul. 2023.", "journal")
+    assert (found.status, found.doi) == ("found", "10.1016/j.nimb.2023.04.025")
+
+
+def test_a_jacow_conference_paper_gets_jacows_doi_not_a_labs_copy(monkeypatch):
+    title = "Cavity production and testing of the first C75 cryomodule for CEBAF"
+    osti = article("10.2172/1905295", title, "Ciovati", 2022, "International Conference on RF "
+                   "Superconductivity (20th)", "", "", kind="proceedings-article")
+    own = jacow("10.18429/JACoW-SRF2021-MOPCAV001", title, "Ciovati", 2021, "")
+    own["attributes"]["types"] = {"resourceTypeGeneral": "Text"}
+    registry(monkeypatch, search=[osti], jacow_search=[own])
+    found = D.check(f"G. Ciovati et al., “{title}”, in Proc. SRF’21, East Lansing, MI, USA, "
+                    "Jun.-Jul. 2021, p. 250.", "conference")
+    assert (found.status, found.doi) == ("found", "10.18429/JACoW-SRF2021-MOPCAV001")
+
+
+def test_without_a_title_the_first_authors_one_paper_there_is_only_possible(monkeypatch):
+    mine = jacow("10.18429/JACoW-IPAC2016-WEPMY020", "Integration of a terawatt laser at the "
+                 "CERN SPS beam for the AWAKE experiment", "Fedosseev", 2016, "")
+    theirs = jacow("10.18429/JACoW-IPAC2016-TUOBB03", "CERN AWAKE facility readiness for first "
+                   "beam", "Bracco", 2016, "")
+    asked = registry(monkeypatch, jacow_search=[theirs, mine])
+    report = D.check("V. Fedosseev et al., in Proc. IPAC’16, Busan, Korea, May 2016.", "conference")
+    assert (report.status, report.doi) == ("possible", "10.18429/JACoW-IPAC2016-WEPMY020")
+    assert "no title" in report.reason and "Integration of a terawatt laser" in report.reason
+    assert asked.count("https://api.datacite.org/dois") == 1
+
+
+def test_datacite_is_asked_for_a_possessive_as_a_prefix():
+    assert D._jacow_words("Long-term plans to increase Fermilab's proton intensity") == \
+        ["long", "term", "plans", "increase", "fermilab*", "proton", "intensity"]
+
+
+def test_a_jacow_paper_of_another_conference_or_paper_id_is_another_paper():
+    work = D.Work(doi="10.18429/JACoW-IPAC2024-TUPG02", title="ALBA II accelerator upgrade "
+                  "project status", surnames=["Pérez"], year=2024)
+    f = D.Fields(title="ALBA II accelerator upgrade project status", surname="Pérez",
+                 year=2023, conference=("IPAC", "2023"))
+    ok, why = D.match(f, work)
+    assert not ok and "IPAC2024" in why
+    f = D.Fields(title="Double mini-betay lattice of TPS storage ring", surname="Chiu", year=2011,
+                 conference=("IPAC", "2011"), paper="WEPC035")
+    work = D.Work(doi="10.18429/JACoW-IPAC2011-THPE030", title=f.title, surnames=["Chiu"],
+                  year=2011)
+    assert D.match(f, work) == (False, "the record is paper THPE030, not WEPC035")
+
+
+@pytest.mark.parametrize("written, record", [
+    ("MOPLO12", "MOPL012"), ("MOPMO34", "MOPM034"), ("TUAO02", "TUA002"),
+    ("WET3AH2", "WET3AH25"), ("TUPS05", "TUPS06")])
+def test_a_slip_in_the_paper_id_is_the_same_paper(written, record):
+    f = D.Fields(title="Status of the beam commissioning", surname="Sun", year=2024,
+                 conference=("IPAC", "2024"), paper=written)
+    work = D.Work(doi=f"10.18429/JACoW-IPAC2024-{record}", title=f.title, surnames=["Sun"],
+                  year=2024)
+    assert D.match(f, work)[0]
+
+
+def test_any_paper_id_the_reference_writes_may_be_the_one():
+    f = D.Fields(title="MC4 test results", surname="Wei", year=2024, conference=("IPAC", "2024"),
+                 paper="MC4", papers=("MC4", "TUIYGD3"))
+    work = D.Work(doi="10.18429/JACoW-IPAC2024-TUIYGD3", title=f.title, surnames=["Wei"], year=2024)
+    assert D.match(f, work)[0]
+
+
+def test_a_conference_never_held_or_the_records_first_page_rejects_no_record(monkeypatch):
+    from src.annexb import conferences
+    monkeypatch.setattr(conferences, "venue", lambda label: {"city": "Busan"}
+                        if label.text in ("IPAC’16", "SRF’21", "SRF’22") else {})
+    work = D.Work(doi="10.18429/JACoW-IPAC2016-TUOAA03", title="Long-term plans to increase "
+                  "Fermilab's proton intensity", surnames=["Holmes"], year=2016)
+    f = D.Fields(title=work.title, surname="Holmes", year=2016, conference=("IPAC", "2007"))
+    assert D.match(f, work)[0]                       # IPAC'07 never was
+    work = D.Work(doi="10.18429/JACoW-SRF2021-THPFAV006", title="Degradation and recovery of "
+                  "the LHC RF cryomodule performance", surnames=["Turaj"], year=2021, page="746")
+    f = D.Fields(title=work.title, surname="Turaj", year=2022, conference=("SRF", "2022"),
+                 page="746")
+    assert D.match(f, work)[0]                       # the same pages: the label is a slip
+    f.page = "12"
+    assert not D.match(f, work)[0]
+
+
+def test_a_record_whose_title_lacks_a_name_the_reference_gives_is_another_work():
+    f = D.Fields(title="EuPRAXIA@SPARC_LAB conceptual design report", surname="Alesini",
+                 year=2020)
+    work = D.Work(doi="10.1140/epjst/e2020-000127-8", title="EuPRAXIA Conceptual Design Report",
+                  surnames=["Assmann", "Alesini"], year=2020)
+    ok, why = D.match(f, work)
+    assert not ok and "SPARC" in why
+
+
+def test_proceedings_published_as_a_series_are_neither_kind_against_the_other():
+    f = D.Fields(kind="journal", container="AIP Conf. Proc.", volume="592")
+    work = D.Work(doi="10.1063/1.1420419", type="proceedings-article",
+                  container="AIP Conference Proceedings")
+    assert D._kind_conflict(f, work) == ""

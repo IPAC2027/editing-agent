@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 import re
 
+from src.autofix.latex_edits import bibliography_bounds, in_comment
 from src.edits import Confidence, Edit, Evidence, Tier, make_edit
 from src.models import Finding, Paper, Severity
 from src.references import check_rewrite, sent_case_report
@@ -259,22 +260,59 @@ def _title_case_edit(
 _BIBITEM_RE = re.compile(r"\\bibitem\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
 
 
+_COMMENT_RE = re.compile(r"(?<!\\)%.*$", re.MULTILINE)
+
+
+_commented_out = in_comment
+
+
+def _prints(text: str) -> bool:
+    return bool(_COMMENT_RE.sub("", text).strip())
+
+
 def bibitem_spans(source: str) -> list[tuple[str, int, int]]:
-    """``(key, body_start, body_end)`` for each ``\\bibitem`` in the bibliography."""
-    block = re.search(
-        r"\\begin\{thebibliography\}.*?\\end\{thebibliography\}", source, re.DOTALL
-    )
-    if not block:
+    """``(key, body_start, body_end)`` for each ``\\bibitem`` in the bibliography.
+
+    A ``\\bibitem`` the author commented out is not a reference.  After a
+    reference's text, it is a reference the author dropped: the reference ends
+    where its line begins, so a rewrite leaves it alone.  Before the text, it is
+    a note inside this reference (INSPIRE's ``%\\cite{key}`` / ``%\\bibitem{key}``
+    lines, MOPC16), and the reference runs on to the next live ``\\bibitem``, as
+    LaTeX reads it.  It also runs on when printed text follows the commented line.
+    """
+    bounds = bibliography_bounds(source)
+    if not bounds:
         return []
-    block_start, block_end = block.span()
-    end_tag = source.rfind(r"\end{thebibliography}", block_start, block_end)
-    matches = list(_BIBITEM_RE.finditer(source, block_start, block_end))
+    block_start, end_tag, _ = bounds
+    matches = list(_BIBITEM_RE.finditer(source, block_start, end_tag))
+    commented = [_commented_out(source, m.start()) for m in matches]
     spans: list[tuple[str, int, int]] = []
     for index, match in enumerate(matches):
+        if commented[index]:
+            continue
         body_start = match.end()
-        body_end = matches[index + 1].start() if index + 1 < len(matches) else end_tag
+        following = next((j for j in range(index + 1, len(matches)) if not commented[j]),
+                         len(matches))
+        body_end = matches[following].start() if following < len(matches) else end_tag
+        for j in range(index + 1, following):
+            cut = source.rfind("\n", 0, matches[j].start()) + 1
+            if (cut > body_start and _prints(source[body_start:cut])
+                    and not _prints(source[cut:body_end])):
+                body_end = cut
+                break
         spans.append((match.group(1).strip(), body_start, body_end))
     return spans
+
+
+def split_comments(body: str) -> tuple[str, list[str]]:
+    """``(the body without its LaTeX comments, the comments)``.
+
+    The comments ("% JINST 9 (2014) T07002", a link the author keeps for
+    themselves) are no part of the printed reference: the reference engine
+    must not read them, and a rewrite keeps them as they were.
+    """
+    comments = [m.group(0).rstrip() for m in _COMMENT_RE.finditer(body)]
+    return _COMMENT_RE.sub("", body), [c for c in comments if c.strip("% \t")]
 
 
 def bibitem_rewrite_edits(
@@ -311,8 +349,9 @@ def bibitem_rewrite_edits(
 
     for number, (key, body_start, body_end) in enumerate(bibitem_spans(source), start=1):
         original_body = source[body_start:body_end]
-        plain = latex_to_plain(original_body)
-        if not plain:
+        live, comments = split_comments(original_body)
+        plain = latex_to_plain(live)
+        if not plain or not plain.strip():
             continue
         result = screen_reference(plain, label=f"Reference {{{key}}}", offline=offline)
         findings.extend(result.findings)
@@ -329,6 +368,10 @@ def bibitem_rewrite_edits(
         rewritten = getattr(result, "latex", None) or plain_to_latex(result.after)
         leading = original_body[: len(original_body) - len(original_body.lstrip())]
         trailing = original_body[len(original_body.rstrip()):]
+        if comments:
+            # the author's comments stay, on their own lines after the reference
+            trailing = trailing if "\n" in trailing else "\n" + trailing
+            rewritten += "\n" + "\n".join(c.lstrip() for c in comments)
         after = f"{leading}{rewritten}{trailing}"
         if after == original_body:
             continue

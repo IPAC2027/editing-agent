@@ -55,6 +55,38 @@ def classify(p: Parsed, *, record_type: str = "") -> str:
     return kind
 
 
+def settle_current(r, out) -> None:
+    """Kind 3, "this conference", exactly when the label is the conference being edited.
+
+    Once the conference is known by its label: "in 2024 15th International
+    Particle Accelerator Conference (IPAC)" in a paper of IPAC’24 is "…, this
+    conference"; "presented at IPAC’23, …, this conference" (copied from the
+    author's paper of the year before) or "These proceedings" with an HB’23 DOI
+    is a paper of a past conference, published: "in Proc. IPAC’23". Nothing
+    changes while the conference being edited is not known.
+    """
+    from src.annexb.conferences import current, label_in
+
+    here = current()
+    found = label_in(r.conference) if here and r.conference else None
+    if not found:
+        return
+    label = found[0]
+    if (label.series.lower(), label.year) == (here.series.lower(), here.year):
+        if r.category in ("conference", "conference_unpublished"):
+            r.category = "conference_current"
+            r.put("status", "this conference", "conference label")
+            out.changes.append(f"{label.text} is the conference being edited: "
+                               "“…, this conference”")
+    elif r.category == "conference_current":
+        r.category = "conference" if int(label.year) < int(here.year) else \
+            "conference_unpublished"
+        r.status = ""
+        r.source.pop("status", None)
+        out.changes.append(f"“this conference” removed: {label.text} is not the conference "
+                           f"being edited ({here.text})")
+
+
 def _classify(p: Parsed, *, record_type: str = "") -> str:
     r, cues = p.ref, p.cues
     journalish = bool(r.journal_written or "journal-numbers" in cues or r.volume)
@@ -72,8 +104,12 @@ def _classify(p: Parsed, *, record_type: str = "") -> str:
         return "submitted"
     if r.status == "accepted":
         return "accepted"
+    if "series-journal" in cues:
+        return "journal"        # "J. Phys.: Conf. Ser., vol. 298": a series cited as a journal
     if "proc" in cues or (r.conference and not journalish and not r.report):
         return "conference_unpublished" if r.status == "unpublished" else "conference"
+    if re.match(r"10\.18429/JACoW-[A-Za-z]+[-_]?\d{4}-", r.doi or "", re.I):
+        return "conference"     # "JACoW IPAC, vol. 2022, …" with a JACoW DOI: in Proc. IPAC’22
     if journalish:
         return "journal"
     if r.arxiv:
@@ -90,7 +126,10 @@ def _classify(p: Parsed, *, record_type: str = "") -> str:
     if "manual" in cues and not p.title_quoted and not (r.authors and r.publisher):
         return "manual"
     if r.report:
-        return "report" if (r.authors and p.title_quoted) else "technical_report"
+        # "S. Zhang and M. Blaskiewicz, Recombination monitor, Report No. C-A/AP/582": a
+        # report with authors, read with or without quotes
+        return "report" if (r.authors and (p.title_quoted or p.authors_ok)) else \
+            "technical_report"
     if r.editors and not r.authors and not p.title_quoted and not _in_chunk(p):
         return "book"                 # a whole edited book: "Title, ed. by A. Alpha, Press"
     if r.editors or (p.title_quoted and _in_chunk(p) and (r.publisher or r.year)):
@@ -115,6 +154,13 @@ def _classify(p: Parsed, *, record_type: str = "") -> str:
             return "journal"
     if r.doi and p.title_quoted and _first_after_title(p) and r.year:
         return "journal"           # "Title", Some Journal, 2021. doi:… — the record decides later
+    named = _first_after_title(p)
+    if p.title_quoted and r.authors and r.pages and r.year and named is not None:
+        # "Title", Prog. Nucl. Sci. Technol., pp. 496-501, 2014: a journal named, its
+        # pages and year, the volume left out
+        from src.annexb.parse import _journal_named
+        if _journal_named(named.text):
+            return "journal"
     return ""
 
 
@@ -184,10 +230,21 @@ def assign(p: Parsed, category: str, original: str) -> None:
             # Everything before the web address is its name ("JACoW", "Julia Packages,
             # BenchmarkTools.jl"), whatever the name parser made of it.
             url_at = original.find(r.url) if r.url else -1
-            head = original[:url_at] if url_at > 0 else original
-            head = re.sub(r"\[\s*Online\s*\]\.?|\bAvailable\s*(?:at|from)?\s*:|\bURL\s*:", "",
-                          head, flags=re.I)
-            head = re.sub(r"^\s*\[\d+\]\s*", "", head).strip(" ,.;:")
+            # a reference that is only its address has no name: printed once, not
+            # "https://…, https://…"
+            def named(text: str) -> str:
+                text = re.sub(r"\[\s*Online\s*\]\.?|\bAvailable\s*(?:at|from)?\s*:|\bURL\s*:|"
+                              r"\(n\.\s?d\.\)", "", text, flags=re.I)
+                return re.sub(r"^\s*\[\d+\]\s*", "", text).strip(" ,.;:")
+
+            head = named(original[:url_at] if url_at >= 0 else original.replace(r.url, " "))
+            if not head and url_at >= 0:
+                # "www.k-wave.org. (n.d.). k-Wave: A MATLAB toolbox …, http://www.k-wave.org":
+                # the address first, its name after
+                after_url = re.sub(r"(?:https?://|www\.)\S+", " ",
+                                   original[url_at + len(r.url):])
+                if len(named(after_url).split()) >= 2:
+                    head = named(after_url)
             if head:
                 r.authors, r.et_al = [], False
                 r.source.pop("authors", None)

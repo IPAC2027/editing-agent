@@ -84,7 +84,11 @@ def parse_name(token: str) -> Name | None:
     # "Alpha, A. T." / "Alpha A.T." / "Alpha AT" / "van der Meer, S."
     m = re.fullmatch(rf"((?:(?:{'|'.join(_PARTICLES)})\s+)*{_WORD}(?:[\s\-]{_WORD})*?),?\s+"
                      rf"({_INITIALS}\.?|[A-Z]{{1,3}})", t, re.I)
-    if m and re.search(r"[A-Z]", m.group(2)) and not re.fullmatch(r"[A-Z][a-z]+", m.group(2)):
+    if m and re.search(r"[A-Z]", m.group(2)) and not re.fullmatch(r"[A-Z][a-z]+", m.group(2)) and \
+            len(m.group(1).split()) <= 4 and all(
+                w.lower() in _PARTICLES or re.match(rf"[{_UPPER}]", w) for w in m.group(1).split()):
+        # (each word of the family name capitalised or a particle: "Feasibility of a
+        # monochromator scheme in LEP" is no "Alpha AT")
         return Name(given=_initials(m.group(2)), family=_family(m.group(1)))
     # "Andrew T. Alpha", "Jean-Pierre Gamma", "Berk Geveci"
     words = t.split()
@@ -94,8 +98,8 @@ def parse_name(token: str) -> Name | None:
         while family_start > 1 and words[family_start - 1].lower() in _PARTICLES:
             family_start -= 1
         given, family = words[:family_start], words[family_start:]
-        if any(len(g) > 1 and g.isupper() for g in given):
-            return None
+        if any(len(g.rstrip(".")) > 1 and g.isupper() for g in given):
+            return None               # "CERN Accelerator School"; an initial "O." is no word
         if all(re.fullmatch(rf"{_WORD}|{_INITIAL}\.?|[A-Z]\.(?:-[A-Z]\.)?", g) for g in given):
             return Name(given=_initials(" ".join(given)), family=" ".join(family))
     # "Alpha" alone (a surname with no initials): kept as written
@@ -108,6 +112,9 @@ def _inverted_pairs(tokens: list[str]) -> list[str] | None:
     """["Zampetakis", "M.", "Antoniou", "F."] -> ["Zampetakis, M.", "Antoniou, F."]."""
     if len(tokens) < 2 or len(tokens) % 2:
         return None
+    if all(re.fullmatch(rf"\s*{_WORD}(?:[\s\-]{_WORD})*\s+(?:[{_UPPER}]\.?\s*){{1,3}}", t)
+           for t in tokens):
+        return None          # "Rose J, Brennan J, Campbell A": each a name, family name first
     pairs = []
     for family, given in zip(tokens[::2], tokens[1::2]):
         if not re.fullmatch(rf"(?:(?:{'|'.join(_PARTICLES)})\s+)*{_WORD}(?:[\s\-]{_WORD})*",
@@ -124,9 +131,21 @@ def parse_authors(segment: str) -> tuple[list[Name], bool, bool]:
     """(names, et al., every piece read as a name) for the author part of a reference."""
     seg = segment.strip().strip(",;:").strip()
     seg = re.sub(r"\bet\.\s*al\b\.?", "et al.", seg)
+    seg = re.sub(r",?\s+(?:(?:t|el)\.?\s+al|etal)\b\.?\s*$", " et al.", seg)   # "Jeon t al"
     seg, et_al = split_et_al(seg)
     seg = re.sub(r"\s*&\s*", " and ", seg)
+    # "T. Fujita1, M. Masaki1": affiliation marks pasted with the names
+    seg = re.sub(r"(?<=[a-zà-ÿ])(?:\d{1,2}|[*†‡]+)(?=\s*(?:[,;]|$|\s+and\s))", "", seg)
     seg = re.sub(r"\s+and\s+", ", ", seg)
+    pieces = [x.strip() for x in seg.strip(" ;.").split(";") if x.strip()]
+    if len(pieces) >= 2 and all(x.count(",") == 1 for x in pieces) and all(
+            re.fullmatch(rf"{_WORD}(?:[\s\-]+{_WORD})*\s*,\s*[A-Za-zÀ-ɏ][\w.\-\s]*", x)
+            for x in pieces):
+        # "Wang, Na; Zhang, Yuan; Yu, ChengHui": family, given; family, given
+        return ([Name(given=_initials(x.split(",")[1].strip().title()
+                                      if x.split(",")[1].strip().islower()
+                                      else x.split(",")[1]), family=x.split(",")[0].strip())
+                 for x in pieces], et_al, True)
     seg = seg.strip(" ,;.") + ("." if re.search(rf"\b{_INITIAL}$", seg.strip(" ,;")) else "")
     if not seg:
         return [], et_al, False
